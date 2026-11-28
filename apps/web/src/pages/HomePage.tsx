@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Link2, RefreshCw, WifiOff } from 'lucide-react';
+import { Link2, RefreshCw, WifiOff } from 'lucide-react';
 import type { SavedItem } from '@curio/shared';
 import { Link } from 'react-router-dom';
 import { useClusters, useFacets, useInfiniteSearch, useLocalItems } from '../hooks/useItems';
@@ -7,7 +7,8 @@ import { saveItemLocally } from '../services/indexeddb';
 import type { SearchParams } from '../services/api';
 import { PinCard, PinCardSkeleton, pinRatio } from '../components/SaveCard';
 import { Masonry, useMasonryColumns } from '../components/Masonry';
-import { SaveActionsSheet } from '../components/SaveActionsSheet';
+import { SaveActionsSheet, useCardActions } from '../components/SaveActionsSheet';
+import { LongPress } from '../components/LongPressMenu';
 import { useOpenSaveSheet } from '../components/Layout';
 import { QuickSaveNudge } from '../components/QuickSaveNudge';
 import { COLLECTIONS, COLLECTION_TYPES } from '../utils/collections';
@@ -19,7 +20,6 @@ interface Tab {
   key: string;
   label: string;
   params: SearchParams;
-  done?: boolean;
 }
 
 export function HomePage() {
@@ -29,6 +29,7 @@ export function HomePage() {
   const columns = useMasonryColumns();
   const [tabKey, setTabKey] = useState('all');
   const [menuItem, setMenuItem] = useState<SavedItem | null>(null);
+  const cardActions = useCardActions();
 
   // Pinterest-style tabs: All, the smart collections you have, AI topics, Done
   const tabs = useMemo<Tab[]>(() => {
@@ -39,20 +40,18 @@ export function HomePage() {
     for (const c of (clustersData?.clusters ?? []).slice(0, 6)) {
       list.push({ key: `topic:${c.id}`, label: c.label, params: { q: c.label } });
     }
-    if ((facets?.done ?? 0) > 0) list.push({ key: 'done', label: 'Done', params: {}, done: true });
     return list;
   }, [facets, clustersData]);
   const tab = tabs.find(t => t.key === tabKey) ?? tabs[0];
-  const showDone = Boolean(tab.done);
 
-  const feed = useInfiniteSearch({ limit: PAGE_SIZE, ...tab.params, status: showDone ? 'done' : 'active' });
+  const feed = useInfiniteSearch({ limit: PAGE_SIZE, ...tab.params, status: 'active' });
   const cached = useLocalItems(40, 0);
 
   const serverItems = useMemo(() => feed.data?.pages.flatMap(p => p.items) ?? [], [feed.data]);
   const offline = feed.isError && serverItems.length === 0;
   const items: SavedItem[] = useMemo(
-    () => (offline && tab.key === 'all' ? cached.data ?? [] : serverItems).filter(i => Boolean(i.doneAt) === showDone),
-    [offline, tab.key, cached.data, serverItems, showDone],
+    () => (offline && tab.key === 'all' ? cached.data ?? [] : serverItems).filter(i => !i.doneAt && !i.deletedAt),
+    [offline, tab.key, cached.data, serverItems],
   );
 
   // Keep an offline copy of what the user has seen
@@ -73,7 +72,7 @@ export function HomePage() {
   }, [feed.hasNextPage, feed.isFetchingNextPage, feed.fetchNextPage]);
 
   const total = facets?.total ?? 0;
-  const isEmpty = !feed.isLoading && !offline && total === 0 && (facets?.done ?? 0) === 0 && tab.key === 'all';
+  const isEmpty = !feed.isLoading && !offline && total === 0 && tab.key === 'all';
 
   return (
     <div className="space-y-4">
@@ -102,7 +101,6 @@ export function HomePage() {
                   active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {t.done && <CheckCircle2 className="mr-1 inline h-4 w-4 align-[-3px]" />}
                 {t.label}
                 {active && <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-full bg-foreground" />}
               </button>
@@ -127,7 +125,7 @@ export function HomePage() {
 
       {!isEmpty && !feed.isLoading && items.length === 0 && !offline && (
         <p className="py-16 text-center text-sm text-muted-foreground">
-          {showDone ? 'Nothing marked done yet.' : 'Nothing here yet.'}
+          Nothing here yet.
         </p>
       )}
 
@@ -141,7 +139,11 @@ export function HomePage() {
           items={items}
           columns={columns}
           estimateRatio={pinRatio}
-          render={item => <PinCard item={item} onMenu={setMenuItem} />}
+          render={item => (
+            <LongPress actions={() => cardActions(item)}>
+              <PinCard item={item} onMenu={setMenuItem} />
+            </LongPress>
+          )}
           className="-mx-2 lg:mx-0 lg:[--masonry-gap:16px] lg:[--masonry-row-gap:20px]"
         />
       )}

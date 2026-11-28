@@ -214,6 +214,12 @@ export function initializeSchema(): Promise<void> {
       if (!itemColumns.rows.some(r => String(r.name) === 'deleted_at')) {
         await client.execute(`ALTER TABLE items ADD COLUMN deleted_at TEXT`);
       }
+      // "Done" now means "clear to the Bin": move saves marked done before that change
+      // into Recently deleted with a fresh retention window (a no-op once migrated)
+      await client.execute({
+        sql: `UPDATE items SET deleted_at = ?, done_at = NULL WHERE done_at IS NOT NULL AND deleted_at IS NULL`,
+        args: [new Date().toISOString()],
+      });
       await client.batch([
         `CREATE INDEX IF NOT EXISTS idx_items_user_id ON items(user_id, saved_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_clusters_user_id ON clusters(user_id, generated_at DESC)`,

@@ -28,7 +28,7 @@ beforeAll(async () => {
   await db.upsertItem(item('b1', 'user-b'));
 });
 
-describe('done saves', () => {
+describe('done saves (legacy state, migrated to the Bin on startup)', () => {
   it('marks a save done and back, scoped to its owner', async () => {
     expect(await db.setItemDone('a2', 'user-b', true)).toBe(false);
     expect(await db.setItemDone('a2', 'user-a', true)).toBe(true);
@@ -57,5 +57,19 @@ describe('done saves', () => {
     expect((await db.getItem('a2', 'user-a'))?.doneAt).toBeTruthy();
     expect(await db.setItemDone('a2', 'user-a', false)).toBe(true);
     expect((await db.getItem('a2', 'user-a'))?.doneAt).toBeNull();
+  });
+});
+
+describe('migration: done saves move to the Bin', () => {
+  it('turns done_at into deleted_at on startup', async () => {
+    await db.setItemDone('a3', 'user-a', true);
+    // initializeSchema caches itself; run the same migration statement it runs
+    await db.getDb().execute({
+      sql: `UPDATE items SET deleted_at = ?, done_at = NULL WHERE done_at IS NOT NULL AND deleted_at IS NULL`,
+      args: [new Date().toISOString()],
+    });
+    const it = await db.getItem('a3', 'user-a');
+    expect(it?.doneAt).toBeNull();
+    expect(it?.deletedAt).toBeTruthy();
   });
 });

@@ -5,7 +5,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   CalendarPlus,
-  CheckCircle2,
+  Check,
   Clock,
   Copy,
   Loader2,
@@ -21,13 +21,13 @@ import {
 import type { SavedItem } from '@curio/shared';
 import { getItemLocally } from '../services/indexeddb';
 import { getItem } from '../services/api';
-import { useDeleteItem, useRelatedItems, useReprocessItem, useRestoreItem, useUpdateItem } from '../hooks/useItems';
+import { useRelatedItems, useReprocessItem, useRestoreItem, useUpdateItem } from '../hooks/useItems';
 import { TRASH_RETENTION_DAYS } from '../services/api';
-import { useToggleDone } from '../hooks/useDone';
+import { useClear } from '../hooks/useClear';
 import { Cover } from '../components/Cover';
 import { Sheet } from '../components/Sheet';
 import { SaveRow, SaveRowSkeleton, shareItem, timeAgo } from '../components/SaveCard';
-import { useErrorToast, useSuccessToast, useToast } from '../components/ui/Toast';
+import { useErrorToast, useSuccessToast } from '../components/ui/Toast';
 import { COLLECTIONS, calendarUrl, isCollectionType, mapsUrl } from '../utils/collections';
 import { hostnameOf, platformMeta } from '../utils/platform';
 import { cleanCaption, cleanEntities, decodeEntities, displayAuthor, displayTitle, topicTags } from '../utils/text';
@@ -40,9 +40,7 @@ export function ItemPage() {
   const successToast = useSuccessToast();
   const errorToast = useErrorToast();
   const updateMutation = useUpdateItem();
-  const deleteMutation = useDeleteItem();
   const restoreMutation = useRestoreItem();
-  const { toast } = useToast();
   const reprocessMutation = useReprocessItem();
   const related = useRelatedItems(id, 6);
 
@@ -50,11 +48,9 @@ export function ItemPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [heroImage, setHeroImage] = useState(true);
-  const [toggleDone] = useToggleDone(done =>
-    setItem(prev => (prev ? { ...prev, doneAt: done ? new Date().toISOString() : null } : prev)),
-  );
+  const clear = useClear();
+  const clearAndLeave = () => item && clear(item.id, () => navigate('/', { replace: true }));
 
   useEffect(() => {
     if (!id) return;
@@ -133,23 +129,6 @@ export function ItemPage() {
     });
   };
 
-  const remove = () => {
-    const id = item.id;
-    deleteMutation.mutate({ id }, {
-      onSuccess: () => {
-        setConfirmDelete(false);
-        toast({
-          type: 'success',
-          title: 'Moved to Recently deleted',
-          description: `Erased for good after ${TRASH_RETENTION_DAYS} days`,
-          action: { label: 'Undo', onClick: () => restoreMutation.mutate(id) },
-          duration: 6000,
-        });
-        navigate('/', { replace: true });
-      },
-      onError: e => errorToast('Couldn’t delete', e instanceof Error ? e.message : undefined),
-    });
-  };
 
   return (
     <article className="pb-8 lg:grid lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:items-start lg:gap-10">
@@ -196,18 +175,9 @@ export function ItemPage() {
           {item.deletedAt && (
             <div className="flex items-center gap-2 rounded-2xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm">
               <Trash2 className="h-4 w-4 shrink-0 text-destructive" />
-              <span className="flex-1 text-muted-foreground">In Recently deleted. {daysLeftText(item.deletedAt)}</span>
+              <span className="flex-1 text-muted-foreground">In the Bin. {daysLeftText(item.deletedAt)}</span>
               <button type="button" onClick={restore} disabled={restoreMutation.isPending} className="shrink-0 font-semibold text-primary disabled:opacity-50">
                 Restore
-              </button>
-            </div>
-          )}
-          {item.doneAt && !item.deletedAt && (
-            <div className="flex items-center gap-2 rounded-2xl border bg-card px-3.5 py-2.5 text-sm">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
-              <span className="flex-1 text-muted-foreground">Marked done. Hidden from your library, still in search.</span>
-              <button type="button" onClick={() => toggleDone(item.id, false)} className="shrink-0 font-semibold text-primary">
-                Move back
               </button>
             </div>
           )}
@@ -230,19 +200,17 @@ export function ItemPage() {
           >
             <Share className="h-5 w-5" />
           </button>
-          <button
-            type="button"
-            onClick={() => toggleDone(item.id, !item.doneAt)}
-            className={cn(
-              'pressable flex h-12 w-12 items-center justify-center rounded-2xl border',
-              item.doneAt ? 'border-primary/50 bg-primary/15 text-primary' : 'bg-card',
-            )}
-            aria-label={item.doneAt ? 'Move back to library' : 'Mark done'}
-            aria-pressed={Boolean(item.doneAt)}
-            title={item.doneAt ? 'Move back to library' : 'Mark done'}
-          >
-            <CheckCircle2 className="h-5 w-5" />
-          </button>
+          {!item.deletedAt && (
+            <button
+              type="button"
+              onClick={clearAndLeave}
+              className="pressable flex h-12 w-12 items-center justify-center rounded-2xl border bg-card"
+              aria-label="Clear"
+              title={`Clear (in the Bin for ${TRASH_RETENTION_DAYS} days)`}
+            >
+              <Check className="h-5 w-5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setEditOpen(true)}
@@ -309,35 +277,14 @@ export function ItemPage() {
           <MenuRow icon={Pencil} label="Edit title, note & tags" onClick={() => { setMenuOpen(false); setEditOpen(true); }} />
           <MenuRow icon={RefreshCw} label="Re-run AI" hint="Fresh summary, tags and details" onClick={reprocess} />
           <MenuRow icon={Copy} label="Copy link" onClick={() => { setMenuOpen(false); void copyLink(); }} />
-          <MenuRow
-            icon={item.doneAt ? RotateCcw : CheckCircle2}
-            label={item.doneAt ? 'Move back to library' : 'Mark done'}
-            hint={item.doneAt ? undefined : 'Hide from your library; it stays in search'}
-            onClick={() => { setMenuOpen(false); toggleDone(item.id, !item.doneAt); }}
-          />
         </div>
         <div className="mt-3 overflow-hidden rounded-2xl border bg-elevated">
           {item.deletedAt
             ? <MenuRow icon={RotateCcw} label="Restore save" onClick={() => { setMenuOpen(false); restore(); }} />
-            : <MenuRow icon={Trash2} label="Delete save" danger onClick={() => { setMenuOpen(false); setConfirmDelete(true); }} />}
+            : <MenuRow icon={Check} label="Clear" hint={`In the Bin for ${TRASH_RETENTION_DAYS} days`} onClick={() => { setMenuOpen(false); clearAndLeave(); }} />}
         </div>
       </Sheet>
 
-      {/* Delete confirmation */}
-      <Sheet open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete this save?">
-        <p className="text-sm text-muted-foreground">&ldquo;{title}&rdquo; moves to Recently deleted. You can restore it from Settings for {TRASH_RETENTION_DAYS} days, then it&rsquo;s erased for good.</p>
-        <div className="mt-5 grid grid-cols-2 gap-2">
-          <button type="button" onClick={() => setConfirmDelete(false)} className="h-12 rounded-2xl border bg-elevated font-semibold">Cancel</button>
-          <button
-            type="button"
-            onClick={remove}
-            disabled={deleteMutation.isPending}
-            className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-destructive font-semibold text-white disabled:opacity-60"
-          >
-            {deleteMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Delete
-          </button>
-        </div>
-      </Sheet>
 
       <EditSheet
         open={editOpen}

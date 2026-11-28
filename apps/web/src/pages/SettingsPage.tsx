@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useSettings } from '../hooks/useSettings';
 import { downloadExport, TRASH_RETENTION_DAYS } from '../services/api';
+import { getAppIcon, setAppIcon, type AppIcon } from '../utils/appIcon';
 import { addToQueue, clearAllItems } from '../services/indexeddb';
 import { triggerManualSync } from '../services/sync';
 import { findUrl } from '../services/save';
@@ -71,6 +72,7 @@ const THEMES = [
 ] as const;
 
 export function SettingsPage() {
+  const [appIcon, setAppIconState] = useState<AppIcon>(getAppIcon);
   const { settings, updateSettings, syncStatus } = useSettings();
   const { user } = useUser();
   const clerk = useClerk();
@@ -183,6 +185,24 @@ export function SettingsPage() {
             );
           })}
         </div>
+        <div className="flex items-center gap-3 px-4 py-3">
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium">App icon</span>
+            <span className="block text-[13px] text-muted-foreground">Used when you add CURIO to your Home Screen</span>
+          </span>
+          {(['dark', 'light'] as const).map(icon => (
+            <button
+              key={icon}
+              type="button"
+              onClick={() => { setAppIcon(icon); setAppIconState(icon); }}
+              aria-pressed={appIcon === icon}
+              aria-label={`${icon === 'dark' ? 'Dark' : 'Light'} icon`}
+              className={cn('rounded-[14px] p-0.5', appIcon === icon ? 'ring-2 ring-primary' : 'opacity-70 hover:opacity-100')}
+            >
+              <img src={icon === 'dark' ? '/icons/icon-96x96.png' : '/icons/icon-light-96x96.png'} alt="" className="h-11 w-11 rounded-[12px]" />
+            </button>
+          ))}
+        </div>
       </Group>
 
       <Group title="Saving" footer="CURIO appears in your share sheet once it's installed on your phone.">
@@ -214,7 +234,7 @@ export function SettingsPage() {
       <Group title="Your data">
         <Row icon={exporting ? Loader2 : Download} label="Export all saves" hint="JSON file with every link, note, summary and tag" onClick={exportAll} disabled={exporting} />
         <Row icon={Upload} label="Import links" hint="A CURIO export or any text file with links" onClick={() => fileRef.current?.click()} />
-        <Row icon={Trash2} label="Recently deleted" hint={`Restore deleted saves for ${TRASH_RETENTION_DAYS} days`} to="/settings/deleted" />
+        <Row icon={Trash2} label="Bin" hint={`Cleared saves, erased after ${TRASH_RETENTION_DAYS} days`} to="/settings/deleted" />
         <Row icon={HardDrive} label="Clear this device’s cache" hint="Doesn’t delete anything from your account" onClick={() => setConfirmClear(true)} />
       </Group>
       <input

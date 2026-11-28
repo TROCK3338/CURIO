@@ -4,9 +4,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Check, CloudOff, Loader2 } from 'lucide-react';
 import type { SavedItem } from '@curio/shared';
 import { findUrl, saveLink, type SaveOutcome } from '../services/save';
-import { Cover } from '../components/Cover';
 import { displayTitle } from '../utils/text';
-import { platformMeta } from '../utils/platform';
+import { deviceKind, isInstalled } from '../utils/install';
 
 type State =
   | { kind: 'idle' }
@@ -67,6 +66,14 @@ export function ShareTargetPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Shared from another app (Android share sheet): go straight back to it once saved
+  const fromShare = Boolean(params.get('url') || params.get('text') || params.get('title'));
+  useEffect(() => {
+    if (state.kind !== 'done' || !fromShare || deviceKind() !== 'android' || !isInstalled()) return;
+    const t = window.setTimeout(() => window.close(), 1300);
+    return () => window.clearTimeout(t);
+  }, [state.kind, fromShare]);
+
   const submitManual = (e: FormEvent) => {
     e.preventDefault();
     if (manual.trim()) void run(manual);
@@ -80,12 +87,11 @@ export function ShareTargetPage() {
             <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-[26px] bg-primary/15">
               <Loader2 className="h-9 w-9 animate-spin text-primary" />
             </span>
-            <h1 className="mt-6 text-2xl font-bold">Saving to CURIO</h1>
-            <p className="mt-2 text-muted-foreground">Reading it, tagging it, making it findable…</p>
+            <h1 className="mt-6 text-2xl font-bold">Saving…</h1>
           </div>
         )}
 
-        {state.kind === 'done' && <Saved outcome={state.outcome} onDone={() => navigate('/', { replace: true })} />}
+        {state.kind === 'done' && <Saved outcome={state.outcome} onDone={() => leave(() => navigate('/', { replace: true }))} />}
 
         {(state.kind === 'idle' || state.kind === 'error') && (
           <div className="animate-in">
@@ -123,37 +129,25 @@ export function ShareTargetPage() {
   );
 }
 
-function Saved({ outcome, onDone }: { outcome: SaveOutcome; onDone: () => void }) {
-  if (outcome.status === 'queued') {
-    return (
-      <div className="text-center animate-in">
-        <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-[26px] bg-elevated"><CloudOff className="h-9 w-9" /></span>
-        <h1 className="mt-6 text-2xl font-bold">Saved offline</h1>
-        <p className="mt-2 text-muted-foreground">It&rsquo;ll upload as soon as you&rsquo;re back online.</p>
-        <button type="button" onClick={onDone} className="pressable mt-8 h-12 w-full rounded-2xl bg-primary font-semibold text-primary-foreground">Done</button>
-      </div>
-    );
-  }
+/** Close the window a share opened (back to the app you shared from); otherwise go to the library. */
+function leave(fallback: () => void) {
+  window.close();
+  // Still here: the browser didn't let us close this window
+  window.setTimeout(fallback, 150);
+}
 
-  const item: SavedItem = outcome.item;
-  const meta = platformMeta(item.platform);
+function Saved({ outcome, onDone }: { outcome: SaveOutcome; onDone: () => void }) {
+  const item: SavedItem | null = outcome.status === 'queued' ? null : outcome.item;
+  const title = outcome.status === 'queued' ? 'Saved offline' : outcome.status === 'duplicate' ? 'Already saved' : 'Saved';
   return (
-    <div className="animate-in">
-      <p className="mb-4 flex items-center justify-center gap-2 font-semibold text-success">
-        <Check className="h-5 w-5" /> {outcome.status === 'duplicate' ? 'Already in your library' : 'Saved'}
-      </p>
-      <div className="overflow-hidden rounded-[26px] border bg-card">
-        <Cover item={item} size="md" className={meta.aspect === 'portrait' ? 'aspect-[4/5] max-h-[46vh] w-full' : 'aspect-[16/10] w-full'} />
-        <div className="p-4">
-          <p className="text-xs font-medium text-muted-foreground">{meta.label}</p>
-          <p className="mt-1 font-semibold leading-snug line-clamp-2">{displayTitle(item)}</p>
-          {item.summary && <p className="mt-1.5 text-sm text-muted-foreground line-clamp-3">{item.summary}</p>}
-        </div>
-      </div>
-      <div className="mt-5 grid grid-cols-2 gap-2">
-        <Link to={`/item/${item.id}`} replace className="flex h-12 items-center justify-center rounded-2xl border bg-card font-semibold">View</Link>
-        <button type="button" onClick={onDone} className="pressable h-12 rounded-2xl bg-primary font-semibold text-primary-foreground">Done</button>
-      </div>
+    <div className="text-center animate-in">
+      <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-success/15 text-success">
+        {outcome.status === 'queued' ? <CloudOff className="h-9 w-9" /> : <Check className="h-10 w-10" strokeWidth={2.5} />}
+      </span>
+      <h1 className="mt-5 text-2xl font-bold">{title}</h1>
+      {item && <p className="mx-auto mt-1.5 max-w-xs text-muted-foreground line-clamp-2">{displayTitle(item)}</p>}
+      <button type="button" onClick={onDone} className="pressable mt-8 h-12 w-full rounded-2xl bg-primary font-semibold text-primary-foreground">Done</button>
+      {item && <Link to={`/item/${item.id}`} replace className="mt-3 block text-sm font-medium text-muted-foreground">View in CURIO</Link>}
     </div>
   );
 }

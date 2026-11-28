@@ -1,5 +1,9 @@
 <svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
-  <rect width="512" height="512" fill="#0b0a10"/>
-  <path d="M 350 168 A 128 128 0 1 0 350 344" fill="none" stroke="#f4f4f7" stroke-width="58" stroke-linecap="round"/>
-  <circle cx="362" cy="256" r="30" fill="#a78bfa"/>
+  <style>
+    .bg { fill: #0b0a10 } .c { stroke: #f4f4f7 } .dot { fill: #a78bfa }
+    @media (prefers-color-scheme: light) { .bg { fill: #f6f5f9 } .c { stroke: #0b0a10 } .dot { fill: #7c3aed } }
+  </style>
+  <rect class="bg" width="512" height="512"/>
+  <path class="c" d="M 350 168 A 128 128 0 1 0 350 344" fill="none" stroke-width="58" stroke-linecap="round"/>
+  <circle class="dot" cx="362" cy="256" r="30"/>
 </svg>

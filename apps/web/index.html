@@ -23,6 +23,10 @@
         var t = localStorage.getItem('curio.theme') || 'dark';
         var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.classList.toggle('dark', dark);
+        // Home-screen icon choice (You -> Appearance): iOS reads this link at "Add to Home Screen"
+        if (localStorage.getItem('curio.appIcon') === 'light') {
+          document.querySelector('link[rel="apple-touch-icon"]').setAttribute('href', '/apple-touch-icon-light.png');
+        }
       } catch (e) {}
     </script>
   </head>

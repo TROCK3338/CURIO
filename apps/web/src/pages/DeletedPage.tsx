@@ -12,7 +12,7 @@ import { daysLeftText } from './ItemPage';
 import { displayTitle } from '../utils/text';
 import { platformMeta } from '../utils/platform';
 
-/** Settings → Recently deleted: restore a save or erase it now. */
+/** You → Bin: restore a cleared save or erase it now. */
 export function DeletedPage() {
   const query = useInfiniteSearch({ status: 'deleted', limit: 50 });
   const items = useMemo(() => query.data?.pages.flatMap(p => p.items) ?? [], [query.data]);
@@ -42,16 +42,16 @@ export function DeletedPage() {
         <ArrowLeft className="h-4 w-4" /> Settings
       </Link>
       <header>
-        <h1 className="screen-title">Recently deleted</h1>
+        <h1 className="screen-title">Bin</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Deleted saves stay here for {TRASH_RETENTION_DAYS} days, then they&rsquo;re erased for good.
+          Cleared saves are erased after {TRASH_RETENTION_DAYS} days.
         </p>
       </header>
 
       {query.isLoading && [0, 1, 2].map(i => <SaveRowSkeleton key={i} />)}
 
       {!query.isLoading && items.length === 0 && (
-        <p className="rounded-2xl border bg-card p-5 text-center text-sm text-muted-foreground">Nothing here. Deleted saves show up for {TRASH_RETENTION_DAYS} days.</p>
+        <p className="rounded-2xl border bg-card p-5 text-center text-sm text-muted-foreground">The Bin is empty.</p>
       )}
 
       <ul className="space-y-2">

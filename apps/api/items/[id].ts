@@ -2,7 +2,7 @@
  * /api/items/:id
  *   GET    - fetch one saved item
  *   PATCH  - edit title, note and/or tags  { title?, userNote?, tags? }
- *            mark done / move back           { done: boolean }
+ *            clear to the Bin (same as DELETE) { done: true }
  *   DELETE - move to Recently deleted (?permanent=1 erases it now)
  *   POST   - re-run AI enrichment          { action: "reprocess" }
  *            re-scrape the preview image    { action: "refresh-media" }
@@ -77,7 +77,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       const { done, ...edits } = parsed.data;
-      if (done !== undefined) await setItemDone(id, userId, done);
+      // ✓ means "clear it out": done saves go to Recently deleted (older app versions still send this)
+      if (done === true) await trashItem(id, userId);
+      if (done === false) await setItemDone(id, userId, false);
       // Marking done changes nothing the AI reads, so skip re-embedding
       if (Object.keys(edits).length === 0) {
         return res.status(200).json(toResponse((await getItem(id, userId)) ?? item));
