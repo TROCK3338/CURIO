@@ -53,3 +53,7 @@ coverage/
 # vite-plugin-pwa dev service worker output
 dev-dist/
 .vercel
+
+# Personal data exports (never commit)
+your_instagram_activity/
+*instagram*export*/
