@@ -3,6 +3,7 @@
  *   ?q=...                  semantic + keyword search
  *   ?entity=recipe          a smart collection (recipe | place | product | event | workout)
  *   ?relatedTo=<itemId>     saves similar to one item
+ *   ?boardId=<id>           only saves on that board
  *   ?facets=1               counts per platform / collection / tag (no items)
  * Filters: platform, tags, dateFrom, dateTo, limit, offset, semantic
  *   status=active|done|all|deleted  default: all when searching (q / relatedTo), else active;
@@ -44,6 +45,7 @@ const SearchSchema = z.object({
   offset: z.coerce.number().min(0).default(0),
   semantic: boolParam.default(true),
   status: z.enum(['active', 'done', 'all', 'deleted']).optional(),
+  boardId: z.string().min(1).max(100).optional(),
 });
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -66,7 +68,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
     }
 
-    const { q, platform, tags, entity, relatedTo, facets, dateFrom, dateTo, limit, offset, semantic, status } = parseResult.data;
+    const { q, platform, tags, entity, relatedTo, facets, dateFrom, dateTo, limit, offset, semantic, status, boardId } = parseResult.data;
 
     if (facets) {
       return res.status(200).json(await getLibraryFacets(userId));
@@ -81,6 +83,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       dateTo,
       // Browsing hides done saves; searching still finds them
       status: status ?? (q.trim() || relatedTo ? 'all' : 'active'),
+      boardId,
     };
 
     let result;

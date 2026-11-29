@@ -5,10 +5,12 @@ import { Link } from 'react-router-dom';
 import { useClusters, useFacets, useInfiniteSearch, useLocalItems } from '../hooks/useItems';
 import { saveItemLocally } from '../services/indexeddb';
 import type { SearchParams } from '../services/api';
-import { PinCard, PinCardSkeleton, pinRatio } from '../components/SaveCard';
-import { Masonry, useMasonryColumns } from '../components/Masonry';
-import { SaveActionsSheet, useCardActions } from '../components/SaveActionsSheet';
-import { LongPress } from '../components/LongPressMenu';
+import { PinCardSkeleton } from '../components/SaveCard';
+import { useMasonryColumns } from '../components/Masonry';
+import { SaveGrid, SelectBar, useSelection } from '../components/SaveGrid';
+import { BoardPicker, boardLabel } from '../components/BoardPicker';
+import { useBoards } from '../hooks/useBoards';
+import { useClearMany } from '../hooks/useClear';
 import { useOpenSaveSheet } from '../components/Layout';
 import { QuickSaveNudge } from '../components/QuickSaveNudge';
 import { COLLECTIONS, COLLECTION_TYPES } from '../utils/collections';
@@ -28,12 +30,17 @@ export function HomePage() {
   const { data: clustersData } = useClusters();
   const columns = useMasonryColumns();
   const [tabKey, setTabKey] = useState('all');
-  const [menuItem, setMenuItem] = useState<SavedItem | null>(null);
-  const cardActions = useCardActions();
+  const { data: boards } = useBoards();
+  const sel = useSelection();
+  const clearMany = useClearMany();
+  const [pickerIds, setPickerIds] = useState<string[]>([]);
 
   // Pinterest-style tabs: All, the smart collections you have, AI topics, Done
   const tabs = useMemo<Tab[]>(() => {
     const list: Tab[] = [{ key: 'all', label: 'All', params: {} }];
+    for (const b of boards ?? []) {
+      if (b.itemCount > 0) list.push({ key: `board:${b.id}`, label: boardLabel(b), params: { boardId: b.id } });
+    }
     for (const t of COLLECTION_TYPES) {
       if ((facets?.entities?.[t] ?? 0) > 0) list.push({ key: t, label: COLLECTIONS[t].title, params: { entity: t } });
     }
@@ -41,7 +48,7 @@ export function HomePage() {
       list.push({ key: `topic:${c.id}`, label: c.label, params: { q: c.label } });
     }
     return list;
-  }, [facets, clustersData]);
+  }, [facets, clustersData, boards]);
   const tab = tabs.find(t => t.key === tabKey) ?? tabs[0];
 
   const feed = useInfiniteSearch({ limit: PAGE_SIZE, ...tab.params, status: 'active' });
@@ -76,8 +83,9 @@ export function HomePage() {
 
   return (
     <div className="space-y-4">
-      {tabs.length > 1 && (
-        <nav className="no-scrollbar -mx-4 flex gap-5 overflow-x-auto px-4 lg:mx-0 lg:px-0" role="tablist" aria-label="Filter saves">
+      <div className="flex items-start gap-3">
+      {tabs.length > 1 ? (
+        <nav className="no-scrollbar -ml-4 flex min-w-0 flex-1 gap-5 overflow-x-auto pl-4 lg:ml-0 lg:pl-0" role="tablist" aria-label="Filter saves">
           {tabs.map(t => {
             const active = t.key === tab.key;
             return (
@@ -86,7 +94,7 @@ export function HomePage() {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => { setTabKey(t.key); window.scrollTo({ top: 0 }); }}
+                onClick={() => { setTabKey(t.key); sel.stop(); window.scrollTo({ top: 0 }); }}
                 className={cn(
                   'relative shrink-0 whitespace-nowrap pb-2 text-[16px] font-semibold transition-colors',
                   active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
@@ -98,7 +106,17 @@ export function HomePage() {
             );
           })}
         </nav>
-      )}
+      ) : <div className="flex-1" />}
+        {items.length > 0 && (
+          <button
+            type="button"
+            onClick={sel.selection.active ? sel.stop : sel.start}
+            className="shrink-0 rounded-full bg-elevated px-3 py-1 text-[13px] font-semibold"
+          >
+            {sel.selection.active ? 'Done' : 'Select'}
+          </button>
+        )}
+      </div>
 
       {!isEmpty && <QuickSaveNudge />}
 
@@ -125,23 +143,20 @@ export function HomePage() {
           {Array.from({ length: columns * 2 }, (_, i) => <PinCardSkeleton key={i} tall={i % 3 === 0} />)}
         </div>
       ) : (
-        <Masonry
-          key={`${tab.key}:${columns}`}
-          items={items}
-          columns={columns}
-          estimateRatio={pinRatio}
-          render={item => (
-            <LongPress actions={() => cardActions(item)}>
-              <PinCard item={item} onMenu={setMenuItem} />
-            </LongPress>
-          )}
-          className="-mx-2 lg:mx-0 lg:[--masonry-gap:16px] lg:[--masonry-row-gap:20px]"
-        />
+        <SaveGrid key={tab.key} items={items} selection={sel.selection} onToggle={sel.toggle} />
       )}
       <div ref={sentinel} />
       {feed.isFetchingNextPage && <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>}
 
-      <SaveActionsSheet item={menuItem} onClose={() => setMenuItem(null)} />
+      {sel.selection.active && (
+        <SelectBar
+          count={sel.selection.ids.size}
+          onBoard={() => setPickerIds([...sel.selection.ids])}
+          onClear={() => { void clearMany([...sel.selection.ids]); sel.stop(); }}
+          onCancel={sel.stop}
+        />
+      )}
+      <BoardPicker itemIds={pickerIds} onClose={() => { setPickerIds([]); sel.stop(); }} />
     </div>
   );
 }

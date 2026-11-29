@@ -50,6 +50,32 @@ const SCHEMA_STATEMENTS: string[] = [
     revoked_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id)`,
+  // Boards: named lists of saves (a save can be on several). Members are ready for sharing.
+  `CREATE TABLE IF NOT EXISTS boards (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    emoji TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS board_members (
+    board_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    joined_at TEXT NOT NULL,
+    last_read_at TEXT,
+    PRIMARY KEY (board_id, user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_board_members_user ON board_members(user_id)`,
+  `CREATE TABLE IF NOT EXISTS board_items (
+    board_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    added_by TEXT NOT NULL,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (board_id, item_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_board_items_item ON board_items(item_id)`,
   `CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL DEFAULT 'legacy',
@@ -342,6 +368,7 @@ export async function purgeDeletedItems(): Promise<number> {
     sql: `DELETE FROM items WHERE deleted_at IS NOT NULL AND deleted_at < ?`,
     args: [cutoff],
   });
+  await getDb().execute(`DELETE FROM board_items WHERE item_id NOT IN (SELECT id FROM items)`);
   return result.rowsAffected ?? 0;
 }
 
@@ -352,6 +379,9 @@ export async function deleteItem(id: string, userId: string): Promise<boolean> {
     sql: `DELETE FROM items WHERE id = ? AND user_id = ?`,
     args: [id, userId],
   });
+  if ((result.rowsAffected ?? 0) > 0) {
+    await db.execute({ sql: `DELETE FROM board_items WHERE item_id = ?`, args: [id] });
+  }
   return (result.rowsAffected ?? 0) > 0;
 }
 
@@ -466,6 +496,8 @@ export interface SearchFilters {
   excludeId?: string;
   /** active = not done, done = only done, all (default) = both; deleted = Recently deleted only */
   status?: 'active' | 'done' | 'all' | 'deleted';
+  /** Only saves on this board */
+  boardId?: string;
 }
 
 function buildFilterConditions(filters: SearchFilters): { conditions: string[]; args: (string | number)[] } {
@@ -515,6 +547,11 @@ function buildFilterConditions(filters: SearchFilters): { conditions: string[]; 
   conditions.push(filters.status === 'deleted' ? `deleted_at IS NOT NULL` : `deleted_at IS NULL`);
   if (filters.status === 'active') conditions.push(`done_at IS NULL`);
   if (filters.status === 'done') conditions.push(`done_at IS NOT NULL`);
+
+  if (filters.boardId) {
+    conditions.push(`EXISTS (SELECT 1 FROM board_items bi WHERE bi.item_id = items.id AND bi.board_id = ?)`);
+    args.push(filters.boardId);
+  }
 
   if (filters.excludeId) {
     conditions.push(`id != ?`);

@@ -12,6 +12,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { CollectionPage, CollectionsPage } from './pages/CollectionsPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { DeletedPage } from './pages/DeletedPage';
+import { BoardPage } from './pages/BoardPage';
 import { setAuthTokenGetter } from './services/api';
 import { hasOnboarded } from './utils/install';
 
@@ -54,6 +55,7 @@ function SignedInRoutes() {
         <Route path="collections" element={<CollectionsPage />} />
         <Route path="collections/:type" element={<CollectionPage />} />
         <Route path="item/:id" element={<ItemPage />} />
+        <Route path="boards/:id" element={<BoardPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="settings/deleted" element={<DeletedPage />} />
       </Route>

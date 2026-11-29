@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Loader2, MapPin, CalendarPlus, RefreshCw, Sparkles } from 'lucide-react';
 import type { SavedItem } from '@curio/shared';
@@ -10,6 +10,8 @@ import { COLLECTIONS, COLLECTION_TYPES, calendarUrl, isCollectionType, mapsUrl, 
 import { platformMeta } from '../utils/platform';
 import { cleanEntities, displayTitle } from '../utils/text';
 import { cn } from '../utils/cn';
+import { useBoards, useCreateBoard } from '../hooks/useBoards';
+import { BoardThumb, boardLabel } from '../components/BoardPicker';
 
 /* ============================================
    /collections - overview
@@ -34,8 +36,9 @@ export function CollectionsPage() {
     <div className="space-y-8 pt-2">
       <header>
         <h1 className="screen-title lg:text-4xl">Collections</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Sorted automatically from what CURIO finds in your saves.</p>
       </header>
+
+      <BoardsSection />
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5 lg:gap-4">
         {COLLECTION_TYPES.map(type => {
@@ -260,3 +263,53 @@ function EntityCard({ type, item }: { type: CollectionType; item: SavedItem }) {
   return <SaveRow item={item} subtitle={detail || undefined} />;
 }
 
+
+/* ============================================
+   Your boards
+   ============================================ */
+
+function BoardsSection() {
+  const boards = useBoards();
+  const create = useCreateBoard();
+  const errorToast = useErrorToast();
+  const [name, setName] = useState('');
+  const list = boards.data ?? [];
+
+  return (
+    <section className="space-y-3">
+      <h2 className="section-label">Boards</h2>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5 lg:gap-4">
+        {list.map(b => (
+          <Link key={b.id} to={`/boards/${b.id}`} className="pressable block">
+            <BoardThumb board={b} className="aspect-square w-full rounded-[22px] text-4xl" />
+            <span className="mt-2 block truncate px-1 font-semibold">{boardLabel(b)}</span>
+            <span className="block px-1 text-[13px] text-muted-foreground">{b.itemCount} {b.itemCount === 1 ? 'save' : 'saves'}</span>
+          </Link>
+        ))}
+        <form
+          onSubmit={e => {
+            e.preventDefault();
+            if (!name.trim()) return;
+            create.mutate({ name: name.trim() }, {
+              onSuccess: () => setName(''),
+              onError: err => errorToast('Couldn’t create the board', err instanceof Error ? err.message : undefined),
+            });
+          }}
+          className="flex aspect-square flex-col items-center justify-center gap-2 rounded-[22px] border border-dashed p-3"
+        >
+          <input
+            value={name}
+            onChange={e => setName(e.target.value)}
+            placeholder="New board"
+            maxLength={60}
+            className="w-full bg-transparent text-center text-[16px] font-semibold placeholder:text-muted-foreground focus:outline-none"
+            aria-label="New board name"
+          />
+          <button type="submit" disabled={!name.trim() || create.isPending} className="rounded-full bg-primary px-4 py-1.5 text-sm font-semibold text-primary-foreground disabled:opacity-40">
+            Create
+          </button>
+        </form>
+      </div>
+    </section>
+  );
+}

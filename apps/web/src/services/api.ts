@@ -76,6 +76,8 @@ export interface SearchParams {
   relatedTo?: string;
   /** active = not done, done = only done, all. Server default: all when searching, else active */
   status?: 'active' | 'done' | 'all' | 'deleted';
+  /** Only saves on this board */
+  boardId?: string;
 }
 
 export interface LibraryFacets {
@@ -248,6 +250,49 @@ export async function createSaveKey(label: string): Promise<SaveKeySummary & { k
 
 export async function revokeSaveKey(id: string): Promise<void> {
   await fetchJson<{ success: boolean }>(`/keys?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/* ============================================
+   Boards
+   ============================================ */
+
+export interface Board {
+  id: string;
+  name: string;
+  emoji: string | null;
+  role: 'owner' | 'member';
+  itemCount: number;
+  covers: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function listBoards(): Promise<Board[]> {
+  return (await fetchJson<{ boards: Board[] }>('/boards')).boards;
+}
+
+export async function boardsForItem(itemId: string): Promise<string[]> {
+  return (await fetchJson<{ boardIds: string[] }>(`/boards?itemId=${encodeURIComponent(itemId)}`)).boardIds;
+}
+
+export async function createBoard(name: string, emoji: string | null, itemIds: string[] = []): Promise<Board> {
+  return fetchJson<Board>('/boards', { method: 'POST', body: JSON.stringify({ name, emoji, itemIds }) });
+}
+
+export async function editBoardItems(boardId: string, action: 'add' | 'remove', itemIds: string[]): Promise<number> {
+  const r = await fetchJson<{ changed: number }>(`/boards?id=${encodeURIComponent(boardId)}`, {
+    method: 'POST',
+    body: JSON.stringify({ action, itemIds }),
+  });
+  return r.changed;
+}
+
+export async function renameBoard(boardId: string, name: string, emoji: string | null): Promise<Board> {
+  return fetchJson<Board>(`/boards?id=${encodeURIComponent(boardId)}`, { method: 'PATCH', body: JSON.stringify({ name, emoji }) });
+}
+
+export async function deleteBoard(boardId: string): Promise<void> {
+  await fetchJson(`/boards?id=${encodeURIComponent(boardId)}`, { method: 'DELETE' });
 }
 
 /* ============================================

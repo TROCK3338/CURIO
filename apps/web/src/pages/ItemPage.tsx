@@ -24,6 +24,8 @@ import { getItem } from '../services/api';
 import { useRelatedItems, useReprocessItem, useRestoreItem, useUpdateItem } from '../hooks/useItems';
 import { TRASH_RETENTION_DAYS } from '../services/api';
 import { useClear } from '../hooks/useClear';
+import { useBoards, useBoardsForItem } from '../hooks/useBoards';
+import { BoardPicker, boardLabel } from '../components/BoardPicker';
 import { Cover } from '../components/Cover';
 import { Sheet } from '../components/Sheet';
 import { SaveRow, SaveRowSkeleton, shareItem, timeAgo } from '../components/SaveCard';
@@ -265,6 +267,8 @@ export function ItemPage() {
           {relatedItems.map(r => <SaveRow key={r.id} item={r} />)}
         </section>
 
+        {!item.deletedAt && <ItemBoards itemId={item.id} />}
+
         <footer className="space-y-1 border-t pt-4 text-xs text-muted-foreground">
           <p>Saved {format(new Date(item.savedAt), "MMMM d, yyyy 'at' h:mm a")}</p>
           <p className="truncate">{hostnameOf(item.url)}</p>
@@ -501,5 +505,25 @@ function EditSheet({
         </button>
       </div>
     </Sheet>
+  );
+}
+
+/** "Boards" row: which boards this save is on, plus a button to add it to more. */
+function ItemBoards({ itemId }: { itemId: string }) {
+  const boards = useBoards();
+  const on = useBoardsForItem(itemId);
+  const [picking, setPicking] = useState(false);
+  const mine = (boards.data ?? []).filter(b => on.data?.includes(b.id));
+  return (
+    <section className="space-y-2">
+      <h2 className="section-label">Boards</h2>
+      <div className="flex flex-wrap gap-2">
+        {mine.map(b => (
+          <Link key={b.id} to={`/boards/${b.id}`} className="chip">{boardLabel(b)}</Link>
+        ))}
+        <button type="button" onClick={() => setPicking(true)} className="chip chip-active">+ Save to board</button>
+      </div>
+      <BoardPicker itemIds={picking ? [itemId] : []} onClose={() => setPicking(false)} />
+    </section>
   );
 }
