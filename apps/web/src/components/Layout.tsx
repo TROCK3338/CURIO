@@ -89,25 +89,12 @@ export function Layout() {
   return (
     <SaveSheetContext.Provider value={openSave}>
       <div className="min-h-[100dvh] bg-background">
-        {/* ---------- Desktop sidebar ---------- */}
-        <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r bg-card/40 px-4 py-6 lg:flex">
-          <Link to="/" className="flex items-center gap-2.5 px-2" aria-label="CURIO home">
-            <img src="/icons/icon-72x72.png" alt="" className="h-8 w-8 rounded-[10px]" />
-            <span className="font-display text-[30px] italic leading-none tracking-tight">curio</span>
+        {/* ---------- Laptop: slim icon rail (Pinterest web) ---------- */}
+        <aside className="fixed inset-y-0 left-0 z-40 hidden w-[72px] flex-col items-center border-r py-5 lg:flex">
+          <Link to="/" aria-label="CURIO home" className="mb-6">
+            <img src="/icons/icon-72x72.png" alt="" className="h-9 w-9 rounded-[11px]" />
           </Link>
-
-          <button
-            type="button"
-            onClick={() => openSave()}
-            className="pressable mt-7 flex h-11 items-center justify-center gap-2 rounded-xl bg-primary font-semibold text-primary-foreground shadow-[0_6px_20px_hsl(var(--primary)/0.35)]"
-          >
-            <Plus className="h-5 w-5" strokeWidth={2.5} /> Save a link
-          </button>
-          <p className="mt-2 text-center text-[11px] text-muted-foreground">
-            or paste anywhere with <kbd className="rounded bg-elevated px-1 py-0.5 font-sans">{isMac ? '⌘' : 'Ctrl'} V</kbd>
-          </p>
-
-          <nav aria-label="Main" className="mt-7 space-y-1">
+          <nav aria-label="Main" className="flex flex-col items-center gap-2">
             {NAV.map(item => {
               const Icon = item.icon;
               const active = isActive(item.path);
@@ -115,49 +102,62 @@ export function Layout() {
                 <NavLink
                   key={item.path}
                   to={item.path}
+                  title={item.label}
+                  aria-label={item.label}
+                  aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-medium transition-colors',
+                    'flex h-12 w-12 items-center justify-center rounded-2xl transition-colors',
                     active ? 'bg-elevated text-foreground' : 'text-muted-foreground hover:bg-elevated/60 hover:text-foreground',
                   )}
-                  aria-current={active ? 'page' : undefined}
                 >
-                  <Icon className="h-5 w-5" strokeWidth={active ? 2.3 : 1.8} />
-                  {item.label}
-                  {item.path === '/search' && (
-                    <kbd className="ml-auto rounded bg-background px-1.5 py-0.5 font-sans text-[11px] text-muted-foreground">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
-                  )}
+                  <Icon className="h-6 w-6" strokeWidth={active ? 2.4 : 1.8} />
                 </NavLink>
               );
             })}
-          </nav>
-
-          <div className="flex-1" />
-
-          <div className="space-y-2">
-            {syncBadge && <div className="px-2">{syncBadge}</div>}
-            <NavLink
-              to="/settings"
-              className={({ isActive: active }) =>
-                cn(
-                  'flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-medium transition-colors',
-                  active ? 'bg-elevated text-foreground' : 'text-muted-foreground hover:bg-elevated/60 hover:text-foreground',
-                )
-              }
+            <button
+              type="button"
+              onClick={() => openSave()}
+              title={`Save a link (or paste anywhere with ${isMac ? '⌘V' : 'Ctrl V'})`}
+              aria-label="Save a link"
+              className="flex h-12 w-12 items-center justify-center rounded-2xl text-muted-foreground transition-colors hover:bg-elevated/60 hover:text-foreground"
             >
-              <Settings2 className="h-5 w-5" /> Settings
-            </NavLink>
-            <div className="flex items-center gap-3 rounded-xl px-3 py-2">
-              <UserButton />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium">{user?.firstName || user?.username || 'Account'}</p>
-                <p className="truncate text-xs text-muted-foreground">{user?.primaryEmailAddress?.emailAddress}</p>
-              </div>
-            </div>
-          </div>
+              <Plus className="h-6 w-6" strokeWidth={1.8} />
+            </button>
+          </nav>
+          <div className="flex-1" />
+          {syncBadge && <div className="mb-3 scale-90">{syncBadge}</div>}
+          <NavLink
+            to="/settings"
+            title="Settings"
+            aria-label="Settings"
+            className={({ isActive: active }) =>
+              cn('flex h-12 w-12 items-center justify-center rounded-2xl transition-colors', active ? 'bg-elevated text-foreground' : 'text-muted-foreground hover:bg-elevated/60 hover:text-foreground')
+            }
+          >
+            <Settings2 className="h-6 w-6" strokeWidth={1.8} />
+          </NavLink>
         </aside>
 
         {/* ---------- Content ---------- */}
-        <div className="relative mx-auto min-h-[100dvh] max-w-xl lg:ml-64 lg:max-w-none">
+        <div className="relative mx-auto min-h-[100dvh] max-w-xl lg:ml-[72px] lg:max-w-none">
+          {/* Laptop: one wide search bar on top, like Pinterest web */}
+          {!immersive && !isChat && !location.pathname.startsWith('/search') && (
+            <header className="sticky top-0 z-30 hidden items-center gap-3 bg-background/90 px-6 py-3 backdrop-blur-xl lg:flex">
+              <form
+                className="flex h-12 flex-1 items-center gap-3 rounded-2xl bg-elevated px-4 focus-within:ring-2 focus-within:ring-primary/50"
+                onSubmit={e => {
+                  e.preventDefault();
+                  const q = String(new FormData(e.currentTarget).get('q') ?? '').trim();
+                  navigate(q ? `/search?q=${encodeURIComponent(q)}` : '/search');
+                }}
+              >
+                <Search className="h-5 w-5 text-muted-foreground" />
+                <input name="q" placeholder="Search your saves" className="h-full flex-1 bg-transparent text-[15px] placeholder:text-muted-foreground focus:outline-none" aria-label="Search your saves" />
+                <kbd className="rounded bg-background px-1.5 py-0.5 font-sans text-[11px] text-muted-foreground">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+              </form>
+              <div className="flex h-10 w-10 items-center justify-center"><UserButton /></div>
+            </header>
+          )}
           {/* Phone top bar */}
           {!immersive && (
             <header className="glass sticky top-0 z-40 pt-safe lg:hidden">
@@ -183,7 +183,8 @@ export function Layout() {
           <main
             className={cn(
               isChat ? '' : 'pb-32 lg:pb-12',
-              !immersive && !isChat && 'px-4 pt-2 lg:mx-auto lg:max-w-6xl lg:px-10 lg:pt-10',
+              !immersive && !isChat && 'px-4 pt-2 lg:px-6 lg:pt-2',
+              !immersive && !isChat && location.pathname !== '/' && 'lg:mx-auto lg:max-w-6xl lg:pt-6',
               immersive && 'lg:mx-auto lg:max-w-6xl lg:px-10 lg:pt-10',
             )}
           >

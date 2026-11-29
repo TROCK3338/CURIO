@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link2, RefreshCw, WifiOff } from 'lucide-react';
+import { RefreshCw, WifiOff } from 'lucide-react';
 import type { SavedItem } from '@curio/shared';
 import { Link } from 'react-router-dom';
 import { useClusters, useFacets, useInfiniteSearch, useLocalItems } from '../hooks/useItems';
@@ -76,15 +76,6 @@ export function HomePage() {
 
   return (
     <div className="space-y-4">
-      {/* Laptops: title and a paste box; phones keep the top bar's + */}
-      <section className="hidden items-end justify-between gap-8 lg:flex">
-        <div>
-          <h1 className="screen-title lg:text-4xl">Your library</h1>
-          {total > 0 && <p className="mt-1 text-sm text-muted-foreground">{total} {total === 1 ? 'save' : 'saves'}</p>}
-        </div>
-        <QuickPaste onSave={openSave} />
-      </section>
-
       {tabs.length > 1 && (
         <nav className="no-scrollbar -mx-4 flex gap-5 overflow-x-auto px-4 lg:mx-0 lg:px-0" role="tablist" aria-label="Filter saves">
           {tabs.map(t => {
@@ -152,29 +143,6 @@ export function HomePage() {
 
       <SaveActionsSheet item={menuItem} onClose={() => setMenuItem(null)} />
     </div>
-  );
-}
-
-/** Laptop-only: paste a link straight into the page header. */
-function QuickPaste({ onSave }: { onSave: (url?: string) => void }) {
-  const [value, setValue] = useState('');
-  return (
-    <form
-      onSubmit={e => { e.preventDefault(); onSave(value.trim()); setValue(''); }}
-      className="mt-0 hidden w-full max-w-md items-center gap-2 rounded-2xl border bg-card p-1.5 pl-4 focus-within:border-primary/60 lg:flex"
-    >
-      <Link2 className="h-4 w-4 shrink-0 text-muted-foreground" />
-      <input
-        value={value}
-        onChange={e => setValue(e.target.value)}
-        placeholder="Paste a link to save…"
-        className="h-9 min-w-0 flex-1 bg-transparent text-sm placeholder:text-muted-foreground focus:outline-none"
-        aria-label="Link to save"
-      />
-      <button type="submit" disabled={!value.trim()} className="h-9 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-40">
-        Save
-      </button>
-    </form>
   );
 }
 

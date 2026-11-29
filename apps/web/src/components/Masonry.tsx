@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-/** 2 columns on phones, more as the screen widens (laptops have a 256px sidebar). */
+/** 2 columns on phones; on laptops as many ~240px columns as fit, like Pinterest web. */
 export function useMasonryColumns(): number {
   const pick = () => {
     const w = window.innerWidth;
     if (w < 768) return 2;
-    if (w < 1280) return 3;
-    if (w < 1536) return 4;
-    return 5;
+    if (w < 1024) return 3;
+    // Laptops: Pinterest-sized cards (~240px) across the width beside the 72px rail
+    return Math.min(8, Math.max(3, Math.floor((w - 72 - 48) / 240)));
   };
   const [cols, setCols] = useState(pick);
   useEffect(() => {
