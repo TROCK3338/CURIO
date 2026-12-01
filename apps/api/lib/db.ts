@@ -240,6 +240,10 @@ export function initializeSchema(): Promise<void> {
       if (!itemColumns.rows.some(r => String(r.name) === 'deleted_at')) {
         await client.execute(`ALTER TABLE items ADD COLUMN deleted_at TEXT`);
       }
+      // "Triaged": saves reviewed in the weekly 1-week triage ("Keep")
+      if (!itemColumns.rows.some(r => String(r.name) === 'triaged_at')) {
+        await client.execute(`ALTER TABLE items ADD COLUMN triaged_at TEXT`);
+      }
       // "Done" now means "clear to the Bin": move saves marked done before that change
       // into Recently deleted with a fresh retention window (a no-op once migrated)
       await client.execute({
@@ -425,6 +429,41 @@ export async function updateItemFields(
   });
 }
 
+/** Marks a save as reviewed in the 1-week triage so it won't be nudged again. */
+export async function markItemTriaged(id: string, userId: string): Promise<boolean> {
+  const now = new Date().toISOString();
+  const result = await getDb().execute({
+    sql: `UPDATE items SET triaged_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+    args: [now, now, id, userId],
+  });
+  return (result.rowsAffected ?? 0) > 0;
+}
+
+/** Pending items for a specific user (used by the client-driven import pump). */
+export async function getUserItemsToEnrich(userId: string, limit = 3): Promise<StoredItem[]> {
+  const result = await getDb().execute({
+    sql: `SELECT ${ITEM_COLUMNS}, COALESCE(enrichment_attempts, 0) AS attempts
+          FROM items
+          WHERE user_id = ? AND enrichment_status = 'pending' AND deleted_at IS NULL AND COALESCE(enrichment_attempts, 0) < 3
+          ORDER BY saved_at DESC
+          LIMIT ?`,
+    args: [userId, limit],
+  });
+  return result.rows.map(row => ({
+    ...rowToItem(row as Record<string, unknown>),
+    enrichmentAttempts: Number((row as Record<string, unknown>).attempts ?? 0),
+  }));
+}
+
+export async function countPendingEnrichment(userId: string): Promise<number> {
+  const result = await getDb().execute({
+    sql: `SELECT COUNT(*) AS n FROM items
+          WHERE user_id = ? AND enrichment_status = 'pending' AND deleted_at IS NULL AND COALESCE(enrichment_attempts, 0) < 3`,
+    args: [userId],
+  });
+  return Number(result.rows[0]?.n ?? 0);
+}
+
 /** Items still waiting for AI enrichment, oldest first, skipping ones touched in the last few minutes. */
 export async function getItemsToRetry(limit = 10): Promise<StoredItem[]> {
   const staleBefore = new Date(Date.now() - 5 * 60 * 1000).toISOString();
@@ -498,6 +537,8 @@ export interface SearchFilters {
   status?: 'active' | 'done' | 'all' | 'deleted';
   /** Only saves on this board */
   boardId?: string;
+  /** Unsorted saves older than 7 days that haven't been triaged yet */
+  triage?: boolean;
 }
 
 function buildFilterConditions(filters: SearchFilters): { conditions: string[]; args: (string | number)[] } {
@@ -551,6 +592,14 @@ function buildFilterConditions(filters: SearchFilters): { conditions: string[]; 
   if (filters.boardId) {
     conditions.push(`EXISTS (SELECT 1 FROM board_items bi WHERE bi.item_id = items.id AND bi.board_id = ?)`);
     args.push(filters.boardId);
+  }
+
+  if (filters.triage) {
+    const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+    conditions.push(`triaged_at IS NULL`);
+    conditions.push(`saved_at <= ?`);
+    args.push(weekAgo);
+    conditions.push(`NOT EXISTS (SELECT 1 FROM board_items bi WHERE bi.item_id = items.id)`);
   }
 
   if (filters.excludeId) {
@@ -675,6 +724,8 @@ export interface LibraryFacets {
   done: number;
   /** Saves in Recently deleted */
   deleted: number;
+  /** Unsorted saves older than 7 days waiting for weekly triage */
+  triage: number;
   platforms: Record<string, number>;
   entities: Record<EntityType, number>;
   tags: Array<{ tag: string; count: number }>;
@@ -688,7 +739,8 @@ export async function getLibraryFacets(userId: string): Promise<LibraryFacets> {
   ).join(', ');
 
   const active = `done_at IS NULL AND deleted_at IS NULL`;
-  const [totals, platforms, tags, done, deleted] = await Promise.all([
+  const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const [totals, platforms, tags, done, deleted, triage] = await Promise.all([
     db.execute({ sql: `SELECT COUNT(*) AS total, ${entityCounts} FROM items WHERE user_id = ? AND ${active}`, args: [userId] }),
     db.execute({ sql: `SELECT platform, COUNT(*) AS n FROM items WHERE user_id = ? AND ${active} GROUP BY platform ORDER BY n DESC`, args: [userId] }),
     db.execute({
@@ -700,6 +752,12 @@ export async function getLibraryFacets(userId: string): Promise<LibraryFacets> {
     }),
     db.execute({ sql: `SELECT COUNT(*) AS n FROM items WHERE user_id = ? AND done_at IS NOT NULL AND deleted_at IS NULL`, args: [userId] }),
     db.execute({ sql: `SELECT COUNT(*) AS n FROM items WHERE user_id = ? AND deleted_at IS NOT NULL`, args: [userId] }),
+    db.execute({
+      sql: `SELECT COUNT(*) AS n FROM items
+            WHERE user_id = ? AND ${active} AND triaged_at IS NULL AND saved_at <= ?
+              AND NOT EXISTS (SELECT 1 FROM board_items bi WHERE bi.item_id = items.id)`,
+      args: [userId, weekAgo],
+    }),
   ]);
 
   const row = (totals.rows[0] ?? {}) as Record<string, unknown>;
@@ -707,6 +765,7 @@ export async function getLibraryFacets(userId: string): Promise<LibraryFacets> {
     total: Number(row.total ?? 0),
     done: Number(done.rows[0]?.n ?? 0),
     deleted: Number(deleted.rows[0]?.n ?? 0),
+    triage: Number(triage.rows[0]?.n ?? 0),
     platforms: Object.fromEntries(platforms.rows.map(r => [String(r.platform), Number(r.n)])),
     entities: Object.fromEntries(ENTITY_TYPES.map(t => [t, Number(row[t] ?? 0)])) as Record<EntityType, number>,
     tags: tags.rows.map(r => ({ tag: String(r.tag), count: Number(r.n) })),

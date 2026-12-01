@@ -46,6 +46,7 @@ const SearchSchema = z.object({
   semantic: boolParam.default(true),
   status: z.enum(['active', 'done', 'all', 'deleted']).optional(),
   boardId: z.string().min(1).max(100).optional(),
+  triage: boolParam.default(false),
 });
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -68,7 +69,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
     }
 
-    const { q, platform, tags, entity, relatedTo, facets, dateFrom, dateTo, limit, offset, semantic, status, boardId } = parseResult.data;
+    const { q, platform, tags, entity, relatedTo, facets, dateFrom, dateTo, limit, offset, semantic, status, boardId, triage } = parseResult.data;
 
     if (facets) {
       return res.status(200).json(await getLibraryFacets(userId));
@@ -82,8 +83,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       dateFrom,
       dateTo,
       // Browsing hides done saves; searching still finds them
-      status: status ?? (q.trim() || relatedTo ? 'all' : 'active'),
+      status: triage ? 'active' : (status ?? (q.trim() || relatedTo ? 'all' : 'active')),
       boardId,
+      triage: triage || undefined,
     };
 
     let result;

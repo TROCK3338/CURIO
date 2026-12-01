@@ -78,6 +78,8 @@ export interface SearchParams {
   status?: 'active' | 'done' | 'all' | 'deleted';
   /** Only saves on this board */
   boardId?: string;
+  /** Unsorted saves older than 7 days waiting for weekly triage */
+  triage?: boolean;
 }
 
 export interface LibraryFacets {
@@ -86,6 +88,8 @@ export interface LibraryFacets {
   done?: number;
   /** Saves in Recently deleted */
   deleted?: number;
+  /** Unsorted saves older than 7 days waiting for weekly triage */
+  triage?: number;
   platforms: Record<string, number>;
   entities: Record<string, number>;
   tags: Array<{ tag: string; count: number }>;
@@ -165,6 +169,8 @@ export interface ItemEdits {
   tags?: string[];
   /** Mark done (hidden from the library, still searchable) or move back */
   done?: boolean;
+  /** Mark as reviewed in the 1-week triage */
+  triaged?: boolean;
 }
 
 export async function updateItem(id: string, edits: ItemEdits): Promise<SavedItem> {
@@ -301,6 +307,52 @@ export async function deleteBoard(boardId: string): Promise<void> {
 
 export async function healthCheck(): Promise<{ status: string; timestamp: string }> {
   return fetchJson('/health');
+}
+
+/* ============================================
+   Bulk Import
+   ============================================ */
+
+export interface BulkImportItem {
+  url: string;
+  title?: string | null;
+  userNote?: string | null;
+  summary?: string | null;
+  tags?: string[];
+  entities?: Record<string, unknown>;
+  authorUsername?: string | null;
+  authorDisplayName?: string | null;
+  thumbnailUrl?: string | null;
+  mediaUrl?: string | null;
+  savedAt?: string;
+  boards?: string[];
+}
+
+export interface BulkImportResponse {
+  imported: number;
+  skipped: number;
+  boardsCreated: number;
+  pendingCount: number;
+}
+
+export interface WorkImportResponse {
+  processed: number;
+  enriched: number;
+  remaining: number;
+}
+
+export async function bulkImport(items: BulkImportItem[], createBoards = true): Promise<BulkImportResponse> {
+  return fetchJson<BulkImportResponse>('/import', {
+    method: 'POST',
+    body: JSON.stringify({ items, createBoards }),
+  });
+}
+
+export async function workImport(limit = 3): Promise<WorkImportResponse> {
+  return fetchJson<WorkImportResponse>('/import?action=work', {
+    method: 'POST',
+    body: JSON.stringify({ limit }),
+  });
 }
 
 export { ApiError };

@@ -12,7 +12,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { z } from 'zod';
 import { requireAuth, setCorsHeaders } from '../lib/auth.js';
-import { deleteItem, getItem, initializeSchema, restoreItem, setItemDone, trashItem, updateItemFields, updateItemMedia, upsertItem } from '../lib/db.js';
+import { deleteItem, getItem, initializeSchema, markItemTriaged, restoreItem, setItemDone, trashItem, updateItemFields, updateItemMedia, upsertItem } from '../lib/db.js';
 import { decodeHtmlEntities, enrichUrl } from '../lib/extractor.js';
 import { buildEmbeddingText, enrichItem } from '../lib/enrich.js';
 import { generateEmbedding } from '../lib/ai.js';
@@ -23,6 +23,7 @@ const PatchSchema = z.object({
   userNote: z.string().trim().max(10_000).nullable().optional(),
   tags: z.array(z.string().trim().toLowerCase().min(1).max(40)).max(30).optional(),
   done: z.boolean().optional(),
+  triaged: z.boolean().optional(),
 }).strict();
 
 const PostSchema = z.object({ action: z.enum(['reprocess', 'refresh-media', 'restore']) });
@@ -76,11 +77,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(400).json({ error: 'Invalid request', details: parsed.error.flatten() });
       }
 
-      const { done, ...edits } = parsed.data;
+      const { done, triaged, ...edits } = parsed.data;
       // ✓ means "clear it out": done saves go to Recently deleted (older app versions still send this)
       if (done === true) await trashItem(id, userId);
       if (done === false) await setItemDone(id, userId, false);
-      // Marking done changes nothing the AI reads, so skip re-embedding
+      if (triaged === true) await markItemTriaged(id, userId);
+      // Marking done or triaged changes nothing the AI reads, so skip re-embedding
       if (Object.keys(edits).length === 0) {
         return res.status(200).json(toResponse((await getItem(id, userId)) ?? item));
       }

@@ -140,6 +140,36 @@ export function cleanEntities(
   return cleaned;
 }
 
+// ---------- Summaries ----------
+
+const SUMMARY_FILLER = /^(?:in this (?:video|reel|post|article|thread)|this (?:video|reel|post|article|thread) (?:is about|shows|explains|covers|discusses|shares|demonstrates)|here(?:'s| is) (?:a|an) )\s*/i;
+
+/** Decodes entities, collapses whitespace, and strips generic AI filler openers. */
+export function cleanSummary(input: string | null | undefined): string {
+  const text = decodeEntities(input).replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const stripped = text.replace(SUMMARY_FILLER, '');
+  if (!stripped) return text;
+  return stripped.charAt(0).toUpperCase() + stripped.slice(1);
+}
+
+/** First crisp sentence (capped ~130 chars on a word boundary) for fast scanning. */
+export function oneLineSummary(input: string | null | undefined): string {
+  const clean = cleanSummary(input);
+  if (!clean) return '';
+  const sentenceMatch = clean.match(/^(.+?[.!?])(?:\s|$)/);
+  const first = sentenceMatch ? sentenceMatch[1] : clean;
+  if (first.length <= 130) return first;
+  const cut = first.slice(0, 129).replace(/\s+\S*$/, '');
+  return `${cut || first.slice(0, 129)}…`;
+}
+
+export function hasExtendedSummary(input: string | null | undefined): boolean {
+  const clean = cleanSummary(input);
+  const one = oneLineSummary(input);
+  return Boolean(clean && clean.length > one.length + 15);
+}
+
 // ---------- Misc ----------
 
 export function pluralize(count: number, word: string, plural = `${word}s`): string {

@@ -8,8 +8,8 @@ export const PROMPTS = {
 You process content from social media (Instagram, TikTok, X, YouTube, etc.) and the web.
 Be concise, accurate, and helpful. Never hallucinate. If unsure, say so.`,
 
-  SUMMARIZE: `Write a 2-3 sentence summary capturing the key insight or value of this content.
-Focus on: what is this about, why might someone save it, what's actionable or memorable.
+  SUMMARIZE: `Start with ONE crisp sentence (under 120 characters) stating what this post or video holds—no filler like "This video is about".
+Follow with 1-2 short sentences of actionable details or key takeaways.
 Be specific, not generic. No fluff.`,
 
   TAG: `Analyze the content and return 3-8 relevant tags.

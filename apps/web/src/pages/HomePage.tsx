@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, WifiOff } from 'lucide-react';
+import { Clock, RefreshCw, WifiOff, X } from 'lucide-react';
 import type { SavedItem } from '@curio/shared';
 import { Link } from 'react-router-dom';
 import { useClusters, useFacets, useInfiniteSearch, useLocalItems } from '../hooks/useItems';
@@ -13,8 +13,19 @@ import { useBoards } from '../hooks/useBoards';
 import { useClearMany } from '../hooks/useClear';
 import { useOpenSaveSheet } from '../components/Layout';
 import { QuickSaveNudge } from '../components/QuickSaveNudge';
+import { TapHoldHint } from '../components/TapHoldHint';
+import { ReviewSheet } from '../components/ReviewSheet';
 import { COLLECTIONS, COLLECTION_TYPES } from '../utils/collections';
 import { cn } from '../utils/cn';
+
+const REVIEW_DISMISSED_KEY = 'curio.review.dismissedWeek';
+
+function currentWeekKey(): string {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), 0, 1);
+  const week = Math.ceil(((now.getTime() - start.getTime()) / 86400_000 + start.getDay() + 1) / 7);
+  return `${now.getFullYear()}-W${week}`;
+}
 
 const PAGE_SIZE = 20;
 
@@ -34,6 +45,10 @@ export function HomePage() {
   const sel = useSelection();
   const clearMany = useClearMany();
   const [pickerIds, setPickerIds] = useState<string[]>([]);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewDismissed, setReviewDismissed] = useState(() => {
+    try { return localStorage.getItem(REVIEW_DISMISSED_KEY) === currentWeekKey(); } catch { return false; }
+  });
 
   // Pinterest-style tabs: All, the smart collections you have, AI topics, Done
   const tabs = useMemo<Tab[]>(() => {
@@ -120,6 +135,35 @@ export function HomePage() {
 
       {!isEmpty && <QuickSaveNudge />}
 
+      {!isEmpty && (facets?.triage ?? 0) > 0 && !reviewDismissed && tab.key === 'all' && (
+        <div className="flex items-center gap-3 rounded-2xl border bg-card p-3.5 animate-in">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+            <Clock className="h-5 w-5" />
+          </span>
+          <button type="button" onClick={() => setReviewOpen(true)} className="min-w-0 flex-1 text-left">
+            <span className="block font-semibold leading-tight">
+              {facets!.triage} {facets!.triage === 1 ? 'save' : 'saves'} from over a week ago
+            </span>
+            <span className="block text-[13px] text-muted-foreground">
+              Add to a board or clear them out · Review →
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setReviewDismissed(true);
+              try { localStorage.setItem(REVIEW_DISMISSED_KEY, currentWeekKey()); } catch { /* ignore */ }
+            }}
+            className="rounded-full p-1.5 text-muted-foreground hover:bg-accent"
+            aria-label="Dismiss weekly review"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {!isEmpty && items.length > 0 && <TapHoldHint />}
+
       {offline && (
         <div className="flex items-center gap-3 rounded-2xl border bg-card p-3 text-sm">
           <WifiOff className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -157,6 +201,7 @@ export function HomePage() {
         />
       )}
       <BoardPicker itemIds={pickerIds} onClose={() => { setPickerIds([]); sel.stop(); }} />
+      <ReviewSheet open={reviewOpen} onClose={() => setReviewOpen(false)} />
     </div>
   );
 }

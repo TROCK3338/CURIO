@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useClerk, useUser } from '@clerk/react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -23,13 +23,13 @@ import {
 import { useSettings } from '../hooks/useSettings';
 import { downloadExport, TRASH_RETENTION_DAYS } from '../services/api';
 import { getAppIcon, setAppIcon, type AppIcon } from '../utils/appIcon';
-import { addToQueue, clearAllItems } from '../services/indexeddb';
+import { clearAllItems } from '../services/indexeddb';
 import { triggerManualSync } from '../services/sync';
-import { findUrl } from '../services/save';
 import { Sheet } from '../components/Sheet';
+import { ImportSheet } from '../components/ImportSheet';
 import { QuickSaveSetup } from '../components/QuickSaveSetup';
 import { Switch } from '../components/ui/Switch';
-import { useErrorToast, useInfoToast, useSuccessToast } from '../components/ui/Toast';
+import { useErrorToast, useSuccessToast } from '../components/ui/Toast';
 import { cn } from '../utils/cn';
 
 function Group({ title, children, footer }: { title?: string; children: ReactNode; footer?: ReactNode }) {
@@ -79,12 +79,11 @@ export function SettingsPage() {
   const queryClient = useQueryClient();
   const successToast = useSuccessToast();
   const errorToast = useErrorToast();
-  const infoToast = useInfoToast();
-  const fileRef = useRef<HTMLInputElement>(null);
   const [exporting, setExporting] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [quickSaveOpen, setQuickSaveOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const installed =
     window.matchMedia?.('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
@@ -109,29 +108,6 @@ export function SettingsPage() {
       successToast('Up to date');
     } finally {
       setSyncing(false);
-    }
-  };
-
-  /** Accepts a CURIO JSON export or any text file of links; each link is queued and saved properly. */
-  const importFile = async (file: File) => {
-    try {
-      const text = await file.text();
-      let urls: string[] = [];
-      try {
-        const data = JSON.parse(text);
-        const list = Array.isArray(data) ? data : data?.items;
-        if (Array.isArray(list)) urls = list.map((i: { url?: unknown }) => (typeof i?.url === 'string' ? i.url : '')).filter(Boolean);
-      } catch {
-        urls = text.split(/\s+/).map(findUrl).filter((u): u is string => !!u);
-      }
-      urls = [...new Set(urls)];
-      if (urls.length === 0) throw new Error('No links found in that file');
-      for (const url of urls) await addToQueue({ url });
-      window.dispatchEvent(new Event('queue-updated'));
-      infoToast(`Importing ${urls.length} links`, 'They’ll appear as CURIO reads each one');
-      void triggerManualSync().then(() => queryClient.invalidateQueries({ queryKey: ['items'] }));
-    } catch (e) {
-      errorToast('Import failed', e instanceof Error ? e.message : undefined);
     }
   };
 
@@ -233,17 +209,10 @@ export function SettingsPage() {
 
       <Group title="Your data">
         <Row icon={exporting ? Loader2 : Download} label="Export all saves" hint="JSON file with every link, note, summary and tag" onClick={exportAll} disabled={exporting} />
-        <Row icon={Upload} label="Import links" hint="A CURIO export or any text file with links" onClick={() => fileRef.current?.click()} />
+        <Row icon={Upload} label="Import saves" hint="Instagram, TikTok, X, YouTube, browser bookmarks or CURIO" onClick={() => setImportOpen(true)} />
         <Row icon={Trash2} label="Bin" hint={`Cleared saves, erased after ${TRASH_RETENTION_DAYS} days`} to="/settings/deleted" />
         <Row icon={HardDrive} label="Clear this device’s cache" hint="Doesn’t delete anything from your account" onClick={() => setConfirmClear(true)} />
       </Group>
-      <input
-        ref={fileRef}
-        type="file"
-        accept=".json,.txt,.csv,application/json,text/plain"
-        className="hidden"
-        onChange={e => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ''; }}
-      />
 
       <Group>
         <Row icon={LogOut} label="Sign out" danger onClick={() => clerk.signOut({ redirectUrl: '/' })} />
@@ -252,6 +221,8 @@ export function SettingsPage() {
       <p className="pb-4 text-center text-xs text-muted-foreground">
         <span className="font-display text-base italic text-foreground">curio</span> · your saves, made findable
       </p>
+
+      <ImportSheet open={importOpen} onClose={() => setImportOpen(false)} />
 
       <Sheet open={quickSaveOpen} onClose={() => setQuickSaveOpen(false)} title="iPhone quick save">
         <QuickSaveSetup />

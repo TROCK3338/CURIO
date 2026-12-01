@@ -32,7 +32,7 @@ import { SaveRow, SaveRowSkeleton, shareItem, timeAgo } from '../components/Save
 import { useErrorToast, useSuccessToast } from '../components/ui/Toast';
 import { COLLECTIONS, calendarUrl, isCollectionType, mapsUrl } from '../utils/collections';
 import { hostnameOf, platformMeta } from '../utils/platform';
-import { cleanCaption, cleanEntities, decodeEntities, displayAuthor, displayTitle, topicTags } from '../utils/text';
+import { cleanCaption, cleanEntities, cleanSummary, decodeEntities, displayAuthor, displayTitle, hasExtendedSummary, oneLineSummary, topicTags } from '../utils/text';
 import { cn } from '../utils/cn';
 import { format } from 'date-fns';
 
@@ -51,6 +51,7 @@ export function ItemPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [heroImage, setHeroImage] = useState(true);
+  const [summaryTab, setSummaryTab] = useState<'short' | 'full'>('short');
   const clear = useClear();
   const clearAndLeave = () => item && clear(item.id, () => navigate('/', { replace: true }));
 
@@ -58,6 +59,7 @@ export function ItemPage() {
     if (!id) return;
     let cancelled = false;
     setIsLoading(true);
+    setSummaryTab('short');
     (async () => {
       try {
         const local = await getItemLocally(id);
@@ -104,7 +106,9 @@ export function ItemPage() {
   const entities = cleanEntities(item.entities);
   const tags = topicTags(item.tags);
   const note = cleanCaption(item.userNote);
-  const summary = decodeEntities(item.summary);
+  const fullSummary = cleanSummary(item.summary);
+  const shortSummary = oneLineSummary(item.summary);
+  const canExpandSummary = hasExtendedSummary(item.summary);
   const relatedItems = (related.data?.items ?? []).filter(r => r.id !== item.id);
 
   const copyLink = async () => {
@@ -223,12 +227,44 @@ export function ItemPage() {
           </button>
         </div>
 
-        {summary && (
+        {shortSummary && (
           <section className="rounded-[22px] border bg-card p-4">
-            <h2 className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-primary">
-              <Sparkles className="h-4 w-4" /> AI summary
-            </h2>
-            <p className="text-[15.5px] leading-relaxed">{summary}</p>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-1.5 text-[13px] font-semibold text-primary">
+                <Sparkles className="h-4 w-4" /> AI summary
+              </h2>
+              {canExpandSummary && (
+                <div className="flex rounded-full bg-elevated p-0.5 text-[11px] font-semibold" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={summaryTab === 'short'}
+                    onClick={() => setSummaryTab('short')}
+                    className={cn(
+                      'rounded-full px-2.5 py-0.5 transition-colors',
+                      summaryTab === 'short' ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    Takeaway
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={summaryTab === 'full'}
+                    onClick={() => setSummaryTab('full')}
+                    className={cn(
+                      'rounded-full px-2.5 py-0.5 transition-colors',
+                      summaryTab === 'full' ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    Full
+                  </button>
+                </div>
+              )}
+            </div>
+            <p className="text-[15.5px] leading-relaxed">
+              {summaryTab === 'full' && canExpandSummary ? fullSummary : shortSummary}
+            </p>
           </section>
         )}
 

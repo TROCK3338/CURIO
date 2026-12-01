@@ -105,7 +105,9 @@ export async function addToQueue(payload: ShareTargetData & { userNote?: string 
 }
 
 export async function getPendingQueue(): Promise<OfflineQueueItem[]> {
-  return db.queue.where('status').anyOf(['pending', 'syncing']).toArray();
+  return db.queue
+    .filter(q => q.status === 'pending' || q.status === 'syncing' || (q.status === 'failed' && q.retries < 3))
+    .toArray();
 }
 
 export async function updateQueueStatus(id: string, status: OfflineQueueItem['status'], error?: string): Promise<void> {

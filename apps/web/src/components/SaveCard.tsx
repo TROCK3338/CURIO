@@ -6,7 +6,7 @@ import type { SavedItem } from '@curio/shared';
 import { Cover } from './Cover';
 import { cn } from '../utils/cn';
 import { platformMeta } from '../utils/platform';
-import { cleanCaption, decodeEntities, displayTitle } from '../utils/text';
+import { cleanCaption, displayTitle, oneLineSummary } from '../utils/text';
 
 /** Short relative time: "now", "5m", "3h", "2d", then "Nov 12" / "Nov 12, 2025". */
 export function timeAgo(iso: string | null | undefined): string {
@@ -40,7 +40,7 @@ export function SaveRow({ item, subtitle, className }: { item: SavedItem; subtit
   const meta = platformMeta(item.platform);
   const PlatformIcon = meta.icon;
   const title = displayTitle(item);
-  const summary = subtitle ?? (decodeEntities(item.summary) || cleanCaption(item.userNote));
+  const summary = subtitle ?? (oneLineSummary(item.summary) || cleanCaption(item.userNote));
 
   return (
     <Link
@@ -50,7 +50,7 @@ export function SaveRow({ item, subtitle, className }: { item: SavedItem; subtit
       <Cover item={item} showTitle={false} size="sm" className="h-[72px] w-[72px] shrink-0 rounded-2xl" />
       <div className="min-w-0 flex-1">
         <p className="font-semibold leading-snug line-clamp-1">{title}</p>
-        {summary && <p className="mt-0.5 text-[13.5px] text-muted-foreground line-clamp-2">{summary}</p>}
+        {summary && <p className="mt-0.5 text-[13.5px] text-muted-foreground line-clamp-1">{summary}</p>}
         <p className="mt-1 flex items-center gap-1.5 text-[12px] text-muted-foreground">
           <PlatformIcon className="h-3 w-3" /> {meta.label} · {timeAgo(item.savedAt)}
         </p>

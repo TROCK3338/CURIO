@@ -58,6 +58,7 @@ export function LongPress({ actions, children, className }: { actions: () => Rad
     opened.current = true;
     setHover(null);
     setMenu({ x, y, mode });
+    window.dispatchEvent(new Event('curio:longpress-used'));
   }, [actions]);
 
   const close = useCallback(() => {
