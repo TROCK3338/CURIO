@@ -16,6 +16,8 @@ import {
   RotateCcw,
   Share,
   Sparkles,
+  Star,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import type { SavedItem } from '@curio/shared';
@@ -469,6 +471,8 @@ function EntityDetail({ type, data }: { type: string; data: Record<string, any> 
         </p>
       )}
 
+      {type === 'repo' && <RepoDetail data={data} steps={list(data.quickStart)} topics={list(data.topics)} />}
+
       {!known && (
         <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1 text-sm">
           {Object.entries(data).filter(([k, v]) => k !== 'name' && v != null && v !== '').map(([k, v]) => (
@@ -480,6 +484,159 @@ function EntityDetail({ type, data }: { type: string; data: Record<string, any> 
         </dl>
       )}
     </section>
+  );
+}
+
+function formatStars(n: unknown): string | null {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return null;
+  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(n);
+}
+
+function CopyCodeBlock({ label, code, highlight = false }: { label: string; code: string; highlight?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(code).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }, () => {});
+  };
+  return (
+    <div className={cn('rounded-2xl border p-3', highlight ? 'border-primary/35 bg-primary/10' : 'bg-background/70')}>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className={cn('flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider', highlight ? 'text-primary' : 'text-muted-foreground')}>
+          <Terminal className="h-3.5 w-3.5" /> {label}
+        </span>
+        <button
+          type="button"
+          onClick={copy}
+          className="inline-flex items-center gap-1 rounded-full bg-elevated px-2.5 py-0.5 text-[11px] font-semibold hover:bg-accent"
+        >
+          {copied ? <><Check className="h-3 w-3 text-success" /> Copied</> : <><Copy className="h-3 w-3" /> Copy</>}
+        </button>
+      </div>
+      <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-foreground">
+        {code}
+      </pre>
+    </div>
+  );
+}
+
+const CLI_PREFIX = /^(?:npx|npm|pnpm|yarn|bun|pip3?|uv|brew|git|curl|wget|docker|cargo|go|python3?|node|claude|agy|gh|cd|mkdir|cp|export)\s+/i;
+
+function parseQuickStartStep(step: string): { text: string; command: string | null } {
+  const trimmed = step.trim();
+  const backtick = trimmed.match(/`([^`]+)`/);
+  if (backtick) {
+    const command = backtick[1].trim();
+    const text = trimmed.replace(backtick[0], '').replace(/^[:\-\s]+|[:\-\s]+$/g, '').trim();
+    return { text, command: command || null };
+  }
+  if (CLI_PREFIX.test(trimmed)) {
+    return { text: '', command: trimmed };
+  }
+  return { text: trimmed, command: null };
+}
+
+function InlineCommandBox({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(code).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }, () => {});
+  };
+  return (
+    <div className="mt-1.5 flex items-center gap-2 rounded-xl border bg-background/75 px-3 py-2">
+      <code className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs text-foreground">
+        {code}
+      </code>
+      <button
+        type="button"
+        onClick={copy}
+        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-elevated px-2.5 py-0.5 text-[11px] font-semibold hover:bg-accent"
+      >
+        {copied ? <><Check className="h-3 w-3 text-success" /> Copied</> : <><Copy className="h-3 w-3" /> Copy</>}
+      </button>
+    </div>
+  );
+}
+
+function RepoDetail({ data, steps, topics }: { data: Record<string, any>; steps: string[]; topics: string[] }) {
+  const [copiedAll, setCopiedAll] = useState(false);
+  const stars = formatStars(data.stars);
+  const hasStats = Boolean(stars || data.language || data.license || topics.length > 0);
+  const whatItDoes = typeof data.whatItDoes === 'string' ? data.whatItDoes.trim() : '';
+  const valueAdd = typeof data.valueAdd === 'string' ? data.valueAdd.trim() : '';
+  const installCmd = typeof data.installCmd === 'string' ? data.installCmd.trim() : '';
+  const prompt = typeof data.prompt === 'string' ? data.prompt.trim() : '';
+
+  const parsedSteps = steps.map(parseQuickStartStep);
+  const allCommands = [...new Set([installCmd, ...parsedSteps.map(s => s.command ?? '')].filter(Boolean))];
+
+  const copyAll = () => {
+    void navigator.clipboard?.writeText(allCommands.join('\n')).then(() => {
+      setCopiedAll(true);
+      window.setTimeout(() => setCopiedAll(false), 1500);
+    }, () => {});
+  };
+
+  return (
+    <div className="space-y-3 text-[14.5px]">
+      {hasStats && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {stars && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-background/70 px-2.5 py-0.5 font-semibold">
+              <Star className="h-3 w-3 fill-amber-400 text-amber-400" /> {stars}
+            </span>
+          )}
+          {data.language && <span className="rounded-full bg-background/70 px-2.5 py-0.5 font-medium">{data.language}</span>}
+          {data.license && <span className="rounded-full bg-background/70 px-2.5 py-0.5 text-muted-foreground">{data.license}</span>}
+          {topics.slice(0, 4).map(t => (
+            <span key={t} className="rounded-full bg-background/50 px-2 py-0.5 text-[11px] text-muted-foreground">#{t}</span>
+          ))}
+        </div>
+      )}
+
+      {whatItDoes && <p className="leading-relaxed text-foreground/90">{whatItDoes}</p>}
+      {valueAdd && valueAdd !== whatItDoes && (
+        <p className="text-[13.5px] leading-relaxed text-muted-foreground">
+          <span className="font-semibold text-foreground/85">Why add it: </span>
+          {valueAdd}
+        </p>
+      )}
+
+      {installCmd && <CopyCodeBlock label="Instant install" code={installCmd} />}
+      {prompt && <CopyCodeBlock label="Prompt / usage" code={prompt} highlight />}
+
+      {parsedSteps.length > 0 && (
+        <div>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h3 className="text-[13px] font-semibold text-muted-foreground">Quick start</h3>
+            {allCommands.length >= 2 && (
+              <button
+                type="button"
+                onClick={copyAll}
+                className="inline-flex items-center gap-1 rounded-full bg-elevated px-2.5 py-0.5 text-[11px] font-semibold hover:bg-accent"
+              >
+                {copiedAll ? <><Check className="h-3 w-3 text-success" /> Copied all</> : <><Copy className="h-3 w-3" /> Copy all commands</>}
+              </button>
+            )}
+          </div>
+          <ol className="space-y-2.5">
+            {parsedSteps.map((step, i) => (
+              <li key={i} className="flex gap-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-background/60 text-xs font-bold">{i + 1}</span>
+                <div className="min-w-0 flex-1 pt-0.5">
+                  {step.text && <p className="leading-relaxed">{step.text}</p>}
+                  {step.command && <InlineCommandBox code={step.command} />}
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </div>
   );
 }
 

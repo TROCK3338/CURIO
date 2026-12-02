@@ -521,7 +521,7 @@ export function rowToItem(row: Record<string, unknown>): SavedItem {
 // ============================================
 
 /** Entity kinds the AI extracts; also the "smart collections" the app shows. */
-export const ENTITY_TYPES = ['recipe', 'place', 'product', 'event', 'workout'] as const;
+export const ENTITY_TYPES = ['recipe', 'place', 'product', 'event', 'workout', 'repo'] as const;
 export type EntityType = typeof ENTITY_TYPES[number];
 
 export interface SearchFilters {

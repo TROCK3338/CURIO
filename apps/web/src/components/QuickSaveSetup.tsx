@@ -70,13 +70,21 @@ export function QuickSaveSetup({ compact = false }: { compact?: boolean }) {
   return (
     <div className="space-y-3">
       {newKey ? (
-        <button
-          type="button"
-          onClick={() => navigator.clipboard?.writeText(newKey).then(() => setCopied(true), () => {})}
-          className="pressable flex h-14 w-full items-center justify-center gap-2 rounded-2xl border bg-card font-semibold"
-        >
-          {copied ? <><Check className="h-5 w-5 text-success" /> Key copied</> : <><Copy className="h-5 w-5" /> Copy my key</>}
-        </button>
+        <div className="space-y-2 rounded-2xl border border-primary/30 bg-card p-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-primary">Your personal save key</span>
+            <button
+              type="button"
+              onClick={() => navigator.clipboard?.writeText(newKey).then(() => setCopied(true), () => {})}
+              className="inline-flex items-center gap-1.5 rounded-full bg-elevated px-3 py-1 text-xs font-semibold hover:bg-accent"
+            >
+              {copied ? <><Check className="h-3.5 w-3.5 text-success" /> Copied</> : <><Copy className="h-3.5 w-3.5" /> Copy</>}
+            </button>
+          </div>
+          <code className="block select-all break-all rounded-xl bg-background/80 px-3 py-2 font-mono text-xs text-foreground">
+            {newKey}
+          </code>
+        </div>
       ) : (
         <button
           type="button"
@@ -84,7 +92,7 @@ export function QuickSaveSetup({ compact = false }: { compact?: boolean }) {
           disabled={creating}
           className="pressable flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-primary font-semibold text-primary-foreground disabled:opacity-50"
         >
-          {creating ? <Loader2 className="h-5 w-5 animate-spin" /> : <KeyRound className="h-5 w-5" />} 1. Copy my key
+          {creating ? <Loader2 className="h-5 w-5 animate-spin" /> : <KeyRound className="h-5 w-5" />} 1. Create &amp; copy my key
         </button>
       )}
 
@@ -92,16 +100,19 @@ export function QuickSaveSetup({ compact = false }: { compact?: boolean }) {
         href={SHORTCUT_URL}
         target="_blank"
         rel="noopener noreferrer"
-        aria-disabled={!newKey}
         className={cn(
           'pressable flex h-14 w-full items-center justify-center gap-2 rounded-2xl font-semibold',
-          newKey ? 'bg-primary text-primary-foreground' : 'pointer-events-none border bg-card text-muted-foreground',
+          newKey ? 'bg-primary text-primary-foreground' : 'border bg-elevated text-foreground hover:bg-accent',
         )}
       >
-        <Download className="h-5 w-5" /> 2. Add the Shortcut
+        <Download className="h-5 w-5" /> 2. Install Save to CURIO Shortcut
       </a>
 
-      <p className="text-center text-sm text-muted-foreground">Paste your key when the Shortcut asks for it.</p>
+      <p className="text-center text-sm text-muted-foreground">
+        {active.length > 0 && !newKey
+          ? 'You already have a connected key—create a new one above if you need to paste it again, or install the Shortcut below.'
+          : 'Tap Add Shortcut, then paste your key when asked.'}
+      </p>
 
       {!compact && active.length > 0 && (
         <div className="space-y-2 pt-4">

@@ -87,6 +87,7 @@ export function extractShortcode(url: string, platform: Platform): string | null
       bluesky: [
         /\/profile\/[^/]+\/post\/([^/?#]+)/,
       ],
+      github: [],
       generic: [],
     };
 
@@ -111,6 +112,7 @@ export function buildCanonicalUrl(platform: Platform, shortcode: string): string
     linkedin: `https://www.linkedin.com/feed/update/urn:li:activity:${shortcode}`,
     threads: `https://www.threads.net/@user/post/${shortcode}`,
     bluesky: `https://bsky.app/profile/user/post/${shortcode}`,
+    github: shortcode,
     generic: shortcode,
   };
   return bases[platform] || shortcode;
@@ -276,27 +278,162 @@ export interface EnrichedMetadata {
   publishedAt?: string;
   tags?: string[];
   entities?: ExtractedEntities;
+  repoMeta?: {
+    owner: string;
+    repo: string;
+    stars?: number;
+    language?: string;
+    license?: string;
+    topics?: string[];
+    homepage?: string;
+  };
+}
+
+const GITHUB_RESERVED_PATHS = new Set([
+  'settings', 'explore', 'notifications', 'marketplace', 'topics', 'search',
+  'login', 'signup', 'orgs', 'features', 'pricing', 'about', 'sponsors', 'users',
+]);
+
+export function parseGitHubRepo(url: string): { owner: string; repo: string; isRoot: boolean } | null {
+  try {
+    const parsed = new URL(url);
+    if (!isDomain(parsed.hostname.toLowerCase(), 'github.com')) return null;
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    if (parts.length < 2) return null;
+    const owner = parts[0];
+    if (GITHUB_RESERVED_PATHS.has(owner.toLowerCase())) return null;
+    const repo = parts[1].replace(/\.git$/i, '');
+    if (!repo) return null;
+    const isRoot = parts.length === 2 || (parts.length >= 3 && parts[2] === 'tree');
+    return { owner, repo, isRoot };
+  } catch {
+    return null;
+  }
+}
+
+export function cleanReadme(markdown: string, maxChars = 3500): string {
+  const cleaned = markdown
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/g, '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  if (cleaned.length <= maxChars) return cleaned;
+
+  // Keep the opening overview AND pull in install / quick-start / prompt / usage sections if further down
+  const headLimit = Math.floor(maxChars * 0.55);
+  const head = cleaned.slice(0, headLimit);
+  const tail = cleaned.slice(headLimit);
+  const interesting = tail.match(/(?:^|\n)#{1,3}\s+(?:install|installation|quick\s*start|getting\s*started|usage|prompt|skills?|commands?|examples?)[^\n]*\n[\s\S]{0,1600}/i);
+  if (interesting) {
+    return `${head.trim()}\n\n${interesting[0].trim()}`.slice(0, maxChars).trim();
+  }
+  return cleaned.slice(0, maxChars).trim();
+}
+
+async function fetchGitHubRepo(owner: string, repo: string): Promise<Partial<EnrichedMetadata> | null> {
+  const headers: Record<string, string> = {
+    'User-Agent': 'CURIO/1.0 (+https://curio-omega-tawny.vercel.app)',
+  };
+  if (process.env.GITHUB_TOKEN) {
+    headers['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
+  }
+
+  const [repoRes, readmeRes] = await Promise.allSettled([
+    fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
+      headers: { ...headers, Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(5000),
+    }),
+    fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/readme`, {
+      headers: { ...headers, Accept: 'application/vnd.github.raw+json' },
+      signal: AbortSignal.timeout(6000),
+    }),
+  ]);
+
+  interface GitHubRepoApi {
+    full_name?: string;
+    description?: string | null;
+    stargazers_count?: number;
+    language?: string | null;
+    license?: { spdx_id?: string | null; name?: string | null } | null;
+    topics?: string[];
+    homepage?: string | null;
+    owner?: { login?: string; avatar_url?: string };
+  }
+
+  let data: GitHubRepoApi | null = null;
+
+  if (repoRes.status === 'fulfilled' && repoRes.value.ok) {
+    data = await repoRes.value.json() as GitHubRepoApi;
+  }
+
+  let readme = '';
+  if (readmeRes.status === 'fulfilled' && readmeRes.value.ok) {
+    readme = cleanReadme(await readmeRes.value.text());
+  }
+
+  if (!data && !readme) return null;
+
+  const repoFull = data?.full_name || `${owner}/${repo}`;
+  const descParts = [
+    data?.description ? `Repo description: ${data.description}` : null,
+    data?.language ? `Language: ${data.language}` : null,
+    typeof data?.stargazers_count === 'number' ? `Stars: ${data.stargazers_count}` : null,
+    readme ? `README:\n${readme}` : null,
+  ].filter(Boolean);
+
+  return {
+    title: data?.description ? `${repoFull}: ${data.description}` : repoFull,
+    description: descParts.join('\n\n'),
+    thumbnailUrl: `https://opengraph.githubassets.com/1/${owner}/${repo}`,
+    authorUsername: data?.owner?.login || owner,
+    authorDisplayName: owner,
+    tags: (data?.topics ?? []).slice(0, 6).map(t => t.toLowerCase()),
+    repoMeta: {
+      owner,
+      repo,
+      stars: data?.stargazers_count,
+      language: data?.language ?? undefined,
+      license: data?.license?.spdx_id && data.license.spdx_id !== 'NOASSERTION'
+        ? data.license.spdx_id
+        : (data?.license?.name ?? undefined),
+      topics: (data?.topics ?? []).slice(0, 6),
+      homepage: data?.homepage || undefined,
+    },
+  };
 }
 
 export async function enrichUrl(url: string, platform: Platform): Promise<EnrichedMetadata> {
   const result: EnrichedMetadata = {};
 
+  if (platform === 'github') {
+    const parsed = parseGitHubRepo(url);
+    if (parsed) {
+      const gh = await fetchGitHubRepo(parsed.owner, parsed.repo);
+      if (gh) Object.assign(result, gh);
+    }
+  }
+
   const oembed = await tryOEmbed(url);
   if (oembed) {
-    result.title = oembed.title;
-    result.authorDisplayName = oembed.author_name;
-    result.thumbnailUrl = oembed.thumbnail_url;
+    result.title = result.title || oembed.title;
+    result.authorDisplayName = result.authorDisplayName || oembed.author_name;
+    result.thumbnailUrl = result.thumbnailUrl || oembed.thumbnail_url;
   }
 
   const meta = await fetchMetaTags(url);
   if (meta) {
     result.title = result.title || meta.title;
-    result.description = meta.description;
+    result.description = result.description || meta.description;
     result.thumbnailUrl = result.thumbnailUrl || meta.image;
-    result.mediaUrl = meta.video;
+    result.mediaUrl = result.mediaUrl || meta.video;
     result.authorDisplayName = result.authorDisplayName || meta.author;
-    result.publishedAt = meta.publishedTime;
-    result.tags = meta.tags;
+    result.publishedAt = result.publishedAt || meta.publishedTime;
+    result.tags = result.tags?.length ? result.tags : meta.tags;
   }
 
   switch (platform) {
@@ -399,6 +536,7 @@ const PLATFORM_DOMAINS: Array<[Platform, string[]]> = [
   ['linkedin', ['linkedin.com']],
   ['threads', ['threads.net', 'threads.com']],
   ['bluesky', ['bsky.app']],
+  ['github', ['github.com']],
 ];
 
 /** True when `hostname` is `domain` or a subdomain of it (so "netflix.com" is not "x.com"). */
@@ -436,6 +574,12 @@ export function extractUsername(url: string, platform: Platform): string | null 
       return firstSegment;
     }
 
+    if (platform === 'github') {
+      const m = pathname.match(/^\/([^/]+)/);
+      if (!m || GITHUB_RESERVED_PATHS.has(m[1].toLowerCase())) return null;
+      return m[1];
+    }
+
     const patterns: Record<Platform, RegExp> = {
       instagram: /^\/@?([^/]+)\//,
       tiktok: /^\/@?([^/]+)\//,
@@ -446,6 +590,7 @@ export function extractUsername(url: string, platform: Platform): string | null 
       linkedin: /^\/in\/([^/]+)/,
       threads: /^\/@?([^/]+)\//,
       bluesky: /^\/profile\/([^/]+)/,
+      github: /^\/([^/]+)/,
       generic: /^\/?([^/]+)/,
     };
     const match = pathname.match(patterns[platform]);

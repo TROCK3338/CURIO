@@ -33,7 +33,7 @@ const SearchSchema = z.object({
   q: z.string().default(''),
   platform: z.enum([
     'instagram', 'tiktok', 'x', 'youtube', 'reddit',
-    'pinterest', 'linkedin', 'threads', 'bluesky', 'generic'
+    'pinterest', 'linkedin', 'threads', 'bluesky', 'github', 'generic'
   ]).optional(),
   tags: z.string().optional(),
   entity: z.enum(ENTITY_TYPES).optional(),

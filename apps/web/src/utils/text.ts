@@ -109,7 +109,7 @@ export function displayAuthor(item: ItemLike): string {
 // Tags that describe where something came from, not what it is about
 const NON_TOPIC_TAGS = new Set([
   'instagram', 'tiktok', 'x', 'youtube', 'reddit', 'pinterest', 'linkedin', 'threads',
-  'bluesky', 'generic', 'reels', 'reel', 'shorts', 'tweet', 'thread', 'saved', 'pending', 'video',
+  'bluesky', 'github', 'generic', 'reels', 'reel', 'shorts', 'tweet', 'thread', 'saved', 'pending', 'video',
 ]);
 
 export function topicTags(tags: string[] | null | undefined): string[] {

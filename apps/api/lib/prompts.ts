@@ -25,9 +25,11 @@ Also include platform-specific tags: ["instagram", "tiktok", "x", "youtube", "re
   "product": { "name": string, "brand"?: string, "price"?: string, "currency"?: string, "url"?: string },
   "place": { "name": string, "address"?: string },
   "event": { "name": string, "startAt"?: string, "endAt"?: string, "location"?: string },
-  "workout": { "name": string, "type"?: string, "duration"?: string, "equipment"?: string[] }
+  "workout": { "name": string, "type"?: string, "duration"?: string, "equipment"?: string[] },
+  "repo": { "name": string, "whatItDoes": string, "valueAdd": string, "installCmd"?: string, "prompt"?: string, "quickStart"?: string[] }
 }
 
+For GitHub repos, tools, or AI skills: fill "repo" using the README — set "whatItDoes" (1 crisp sentence), "valueAdd" (why it is useful / what value it adds), "installCmd" (exact 1-line install/add command if present), "prompt" (exact prompt, slash command, or skill invocation if present), and "quickStart" (2-5 concrete steps to get started).
 Only include entity keys that are clearly present. If none, use {}.`,
 
   PROCESS_ITEM: (context: string) => `${PROMPTS.SYSTEM}

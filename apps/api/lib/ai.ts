@@ -25,7 +25,7 @@ const REQUEST_TIMEOUT_MS = 25_000;
 
 // Small models have short context windows, so keep prompts compact.
 const MAX_EMBEDDING_CHARS = 2000;
-const MAX_NOTE_CHARS = 1500;
+const MAX_NOTE_CHARS = 4000;
 const MAX_CHAT_CONTEXT_CHARS = 6000;
 
 function getCredentials(): { accountId: string; apiToken: string } {

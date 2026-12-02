@@ -1,4 +1,5 @@
 import {
+  Github,
   Globe,
   Instagram,
   Linkedin,
@@ -33,6 +34,7 @@ const PLATFORMS: Record<string, PlatformMeta> = {
   linkedin: { label: 'LinkedIn', icon: Linkedin, chip: 'bg-[#0a66c2] text-white', gradient: ['#0c4a6e', '#0ea5e9'], aspect: 'landscape' },
   threads: { label: 'Threads', icon: AtSign, chip: 'bg-black text-white', gradient: ['#18181b', '#52525b'], aspect: 'landscape' },
   bluesky: { label: 'Bluesky', icon: Cloud, chip: 'bg-[#0085ff] text-white', gradient: ['#1e3a8a', '#38bdf8'], aspect: 'landscape' },
+  github: { label: 'GitHub', icon: Github, chip: 'bg-[#24292f] text-white', gradient: ['#0f172a', '#334155'], aspect: 'landscape' },
   generic: { label: 'Web', icon: Globe, chip: 'bg-white/90 text-black', gradient: ['#312e81', '#7c3aed'], aspect: 'landscape' },
 };
 

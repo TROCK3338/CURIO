@@ -17,11 +17,12 @@ export type Platform =
   | 'linkedin'
   | 'threads'
   | 'bluesky'
+  | 'github'
   | 'generic';
 
 export function detectPlatform(url: string): Platform {
   try {
-    const hostname = new URL(url).hostname.replace('www.', '');
+    const hostname = new URL(url).hostname.replace('www.', '').toLowerCase();
     if (hostname.includes('instagram.com')) return 'instagram';
     if (hostname.includes('tiktok.com')) return 'tiktok';
     if (hostname.includes('x.com') || hostname.includes('twitter.com')) return 'x';
@@ -31,15 +32,26 @@ export function detectPlatform(url: string): Platform {
     if (hostname.includes('linkedin.com')) return 'linkedin';
     if (hostname.includes('threads.net')) return 'threads';
     if (hostname.includes('bsky.app')) return 'bluesky';
+    if (hostname === 'github.com' || hostname.endsWith('.github.com')) return 'github';
     return 'generic';
   } catch {
     return 'generic';
   }
 }
 
+const GITHUB_RESERVED = new Set([
+  'settings', 'explore', 'notifications', 'marketplace', 'topics', 'search',
+  'login', 'signup', 'orgs', 'features', 'pricing', 'about', 'sponsors', 'users',
+]);
+
 export function extractUsername(url: string, platform: Platform): string | null {
   try {
     const pathname = new URL(url).pathname;
+    if (platform === 'github') {
+      const m = pathname.match(/^\/([^/]+)/);
+      if (!m || GITHUB_RESERVED.has(m[1].toLowerCase())) return null;
+      return m[1];
+    }
     const patterns: Record<Platform, RegExp> = {
       instagram: /^\/@?([^/]+)\//,
       tiktok: /^\/@?([^/]+)\//,
@@ -50,6 +62,7 @@ export function extractUsername(url: string, platform: Platform): string | null 
       linkedin: /^\/in\/([^/]+)/,
       threads: /^\/@?([^/]+)\//,
       bluesky: /^\/profile\/([^/]+)/,
+      github: /^\/([^/]+)/,
       generic: /^\/?([^/]+)/,
     };
     const match = pathname.match(patterns[platform]);
@@ -122,6 +135,18 @@ export interface ExtractedEntities {
     type?: string;
     duration?: string;
     equipment?: string[];
+  };
+  repo?: {
+    name: string;
+    whatItDoes?: string;
+    valueAdd?: string;
+    installCmd?: string;
+    prompt?: string;
+    quickStart?: string[];
+    stars?: number;
+    language?: string;
+    license?: string;
+    topics?: string[];
   };
   [key: string]: unknown;
 }

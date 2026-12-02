@@ -112,6 +112,18 @@ export async function enrichItem(input: EnrichInput): Promise<SavedItem & { enri
   }
 
   const entities = cleanEntities(processed.entities);
+  if (platform === 'github' && scraped.repoMeta) {
+    const { owner, repo, stars, language, license, topics } = scraped.repoMeta;
+    const existing = entities.repo ?? { name: `${owner}/${repo}`, whatItDoes: processed.summary };
+    entities.repo = {
+      ...existing,
+      name: existing.name || `${owner}/${repo}`,
+      ...(typeof stars === 'number' ? { stars } : {}),
+      ...(language ? { language } : {}),
+      ...(license ? { license } : {}),
+      ...(topics?.length ? { topics } : {}),
+    };
+  }
   const tags = [...new Set([...processed.tags, platform, ...(enriched.tags || [])])];
 
   let embedding: Float32Array | null = null;

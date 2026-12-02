@@ -1,6 +1,6 @@
 /** Smart collections built from the entities the AI extracts from each save. */
 
-export const COLLECTION_TYPES = ['recipe', 'place', 'product', 'event', 'workout'] as const;
+export const COLLECTION_TYPES = ['recipe', 'place', 'product', 'event', 'workout', 'repo'] as const;
 export type CollectionType = typeof COLLECTION_TYPES[number];
 
 export interface CollectionMeta {
@@ -19,6 +19,7 @@ export const COLLECTIONS: Record<CollectionType, CollectionMeta> = {
   product: { type: 'product', title: 'Wishlist', singular: 'product', emoji: '🛍️', blurb: 'Things to buy', tint: 'from-pink-500/25 to-rose-400/10' },
   event: { type: 'event', title: 'Events', singular: 'event', emoji: '📅', blurb: 'Dates to remember', tint: 'from-sky-500/25 to-indigo-400/10' },
   workout: { type: 'workout', title: 'Workouts', singular: 'workout', emoji: '💪', blurb: 'Moves to try', tint: 'from-violet-500/25 to-fuchsia-400/10' },
+  repo: { type: 'repo', title: 'Repos & Skills', singular: 'repo', emoji: '⚡', blurb: 'GitHub repos, tools & skills', tint: 'from-slate-500/25 to-indigo-500/10' },
 };
 
 export function isCollectionType(value: string | undefined): value is CollectionType {
