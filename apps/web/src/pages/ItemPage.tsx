@@ -146,7 +146,14 @@ export function ItemPage() {
           item={item}
           size="lg"
           onImageAvailable={setHeroImage}
-          className={cn('w-full', heroImage && meta.aspect === 'portrait' ? 'aspect-[4/5] max-h-[72vh] lg:max-h-[calc(100dvh-5rem)]' : 'aspect-[16/10]')}
+          className={cn(
+            'w-full',
+            item.platform === 'github'
+              ? 'aspect-[2/1]'
+              : heroImage && meta.aspect === 'portrait'
+                ? 'aspect-[4/5] max-h-[72vh] lg:max-h-[calc(100dvh-5rem)]'
+                : 'aspect-[16/10]',
+          )}
         />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-background to-transparent lg:hidden" />
         <div className="absolute inset-x-0 top-0 flex items-center justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">

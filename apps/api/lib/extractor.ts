@@ -286,6 +286,9 @@ export interface EnrichedMetadata {
     license?: string;
     topics?: string[];
     homepage?: string;
+    installCmd?: string;
+    prompt?: string;
+    quickStart?: string[];
   };
 }
 
@@ -309,6 +312,124 @@ export function parseGitHubRepo(url: string): { owner: string; repo: string; isR
   } catch {
     return null;
   }
+}
+
+const INSTALL_CMD_RE = /^(?:npx|npm|pnpm|yarn|bun|pip3?|uv|brew|git\s+clone|curl|docker|cargo|go\s+install|claude|agy|gh)\b/i;
+const SHELL_LANG_RE = /^(?:bash|sh|shell|zsh|console|text|markdown|md|)$/i;
+const PRIORITY_SECTION_RE = /(?:install|installation|quick\s*start|getting\s*started|setup|usage|how\s*to\s*use|prompt|skills?|commands?|run)/i;
+const PROMPT_SECTION_RE = /(?:prompt|usage|invoke|slash|example)/i;
+
+/**
+ * Deterministically extracts install commands, quick-start shell steps, and skill/slash prompts
+ * from raw README markdown so GitHub saves always have copyable commands even if the LLM omits them.
+ */
+export function extractReadmeQuickStart(rawMarkdown: string): {
+  installCmd?: string;
+  prompt?: string;
+  quickStart: string[];
+} {
+  const text = rawMarkdown.replace(/\r\n/g, '\n');
+
+  interface CodeBlock {
+    heading: string;
+    lang: string;
+    lines: string[];
+  }
+  const blocks: CodeBlock[] = [];
+  const lines = text.split('\n');
+  let currentHeading = '';
+  let inFence = false;
+  let fenceLang = '';
+  let fenceLines: string[] = [];
+
+  for (const line of lines) {
+    if (!inFence) {
+      const h = line.match(/^#{1,4}\s+(.+)/);
+      if (h) {
+        currentHeading = h[1].trim();
+        continue;
+      }
+      const open = line.match(/^```([^\s`]*)/);
+      if (open) {
+        inFence = true;
+        fenceLang = open[1].trim();
+        fenceLines = [];
+      }
+    } else {
+      if (/^```\s*$/.test(line)) {
+        blocks.push({ heading: currentHeading, lang: fenceLang, lines: fenceLines });
+        inFence = false;
+        fenceLang = '';
+        fenceLines = [];
+      } else {
+        fenceLines.push(line);
+      }
+    }
+  }
+
+  // Sort blocks so priority sections (Install / Quick Start / Usage / Skill) come first
+  const ordered = [
+    ...blocks.filter(b => PRIORITY_SECTION_RE.test(b.heading)),
+    ...blocks.filter(b => !PRIORITY_SECTION_RE.test(b.heading)),
+  ];
+
+  const commands: string[] = [];
+  const seenCmds = new Set<string>();
+  let installCmd: string | undefined;
+  let prompt: string | undefined;
+
+  for (const block of ordered) {
+    if (!SHELL_LANG_RE.test(block.lang)) continue;
+    for (const rawLine of block.lines) {
+      const cleaned = rawLine.trim().replace(/^\$\s+/, '');
+      if (!cleaned || cleaned.startsWith('#') || cleaned.startsWith('//')) continue;
+
+      // Slash command / skill prompt (e.g. "/100x build me a ...")
+      if (/^\/[a-z0-9_-]+(?:\s+.+)?$/i.test(cleaned) && !cleaned.startsWith('/dev/') && !cleaned.startsWith('/usr/') && !cleaned.startsWith('/tmp/')) {
+        if (!prompt) prompt = cleaned;
+        continue;
+      }
+
+      if (!installCmd && INSTALL_CMD_RE.test(cleaned)) {
+        installCmd = cleaned;
+      }
+      if (!seenCmds.has(cleaned) && (INSTALL_CMD_RE.test(cleaned) || PRIORITY_SECTION_RE.test(block.heading))) {
+        seenCmds.add(cleaned);
+        commands.push(cleaned);
+      }
+    }
+    if (!prompt && PROMPT_SECTION_RE.test(block.heading) && block.lines.length > 0 && block.lines.length <= 6) {
+      const joined = block.lines.map(l => l.trim()).filter(Boolean).join('\n');
+      if (joined && !INSTALL_CMD_RE.test(joined)) {
+        prompt = joined;
+      }
+    }
+  }
+
+  // Fallback: scan inline backticked commands under priority headings if no fenced blocks matched
+  if (commands.length === 0) {
+    let heading = '';
+    for (const line of lines) {
+      const h = line.match(/^#{1,4}\s+(.+)/);
+      if (h) { heading = h[1].trim(); continue; }
+      if (!PRIORITY_SECTION_RE.test(heading)) continue;
+      const m = line.match(/`([^`]+)`/);
+      if (m) {
+        const cmd = m[1].trim().replace(/^\$\s+/, '');
+        if (!installCmd && INSTALL_CMD_RE.test(cmd)) installCmd = cmd;
+        if (INSTALL_CMD_RE.test(cmd) && !seenCmds.has(cmd)) {
+          seenCmds.add(cmd);
+          commands.push(cmd);
+        }
+      }
+    }
+  }
+
+  return {
+    ...(installCmd ? { installCmd } : {}),
+    ...(prompt ? { prompt } : {}),
+    quickStart: commands.slice(0, 5),
+  };
 }
 
 export function cleanReadme(markdown: string, maxChars = 3500): string {
@@ -371,13 +492,16 @@ async function fetchGitHubRepo(owner: string, repo: string): Promise<Partial<Enr
     data = await repoRes.value.json() as GitHubRepoApi;
   }
 
+  let rawReadme = '';
   let readme = '';
   if (readmeRes.status === 'fulfilled' && readmeRes.value.ok) {
-    readme = cleanReadme(await readmeRes.value.text());
+    rawReadme = await readmeRes.value.text();
+    readme = cleanReadme(rawReadme);
   }
 
   if (!data && !readme) return null;
 
+  const extracted = rawReadme ? extractReadmeQuickStart(rawReadme) : { quickStart: [] };
   const repoFull = data?.full_name || `${owner}/${repo}`;
   const descParts = [
     data?.description ? `Repo description: ${data.description}` : null,
@@ -403,6 +527,9 @@ async function fetchGitHubRepo(owner: string, repo: string): Promise<Partial<Enr
         : (data?.license?.name ?? undefined),
       topics: (data?.topics ?? []).slice(0, 6),
       homepage: data?.homepage || undefined,
+      ...(extracted.installCmd ? { installCmd: extracted.installCmd } : {}),
+      ...(extracted.prompt ? { prompt: extracted.prompt } : {}),
+      ...(extracted.quickStart.length > 0 ? { quickStart: extracted.quickStart } : {}),
     },
   };
 }

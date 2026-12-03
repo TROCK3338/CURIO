@@ -13,7 +13,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { z } from 'zod';
 import { requireAuth, setCorsHeaders } from '../lib/auth.js';
 import { deleteItem, getItem, initializeSchema, markItemTriaged, restoreItem, setItemDone, trashItem, updateItemFields, updateItemMedia, upsertItem } from '../lib/db.js';
-import { decodeHtmlEntities, enrichUrl } from '../lib/extractor.js';
+import { decodeHtmlEntities, detectPlatform, enrichUrl } from '../lib/extractor.js';
 import { buildEmbeddingText, enrichItem } from '../lib/enrich.js';
 import { generateEmbedding } from '../lib/ai.js';
 import type { SavedItem } from '../lib/types';
@@ -141,7 +141,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       id: item.id,
       userId,
       url: item.url,
-      platform: item.platform,
+      platform: detectPlatform(item.url),
       sharedTitle: item.title,
       sharedText: '',
       userNote: item.userNote,

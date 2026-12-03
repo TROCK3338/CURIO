@@ -113,11 +113,14 @@ export async function enrichItem(input: EnrichInput): Promise<SavedItem & { enri
 
   const entities = cleanEntities(processed.entities);
   if (platform === 'github' && scraped.repoMeta) {
-    const { owner, repo, stars, language, license, topics } = scraped.repoMeta;
+    const { owner, repo, stars, language, license, topics, installCmd, prompt, quickStart } = scraped.repoMeta;
     const existing = entities.repo ?? { name: `${owner}/${repo}`, whatItDoes: processed.summary };
     entities.repo = {
       ...existing,
       name: existing.name || `${owner}/${repo}`,
+      ...(existing.installCmd || installCmd ? { installCmd: existing.installCmd || installCmd } : {}),
+      ...(existing.prompt || prompt ? { prompt: existing.prompt || prompt } : {}),
+      ...(existing.quickStart?.length ? { quickStart: existing.quickStart } : quickStart?.length ? { quickStart } : {}),
       ...(typeof stars === 'number' ? { stars } : {}),
       ...(language ? { language } : {}),
       ...(license ? { license } : {}),

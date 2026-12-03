@@ -292,6 +292,7 @@ export async function upsertItem(item: StoredItem): Promise<void> {
         enrichment_status, enrichment_error, enrichment_attempts
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
+        platform = excluded.platform,
         title = excluded.title,
         user_note = excluded.user_note,
         summary = excluded.summary,

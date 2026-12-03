@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanReadme, detectPlatform, extractUsername, parseGitHubRepo } from '../lib/extractor';
+import { cleanReadme, detectPlatform, extractReadmeQuickStart, extractUsername, parseGitHubRepo } from '../lib/extractor';
 
 describe('github platform & README helpers', () => {
   it('detects github.com URLs as github platform', () => {
@@ -55,5 +55,39 @@ describe('github platform & README helpers', () => {
     expect(cleaned).toContain('## Quick Start');
     expect(cleaned).toContain('npx skills add owner/cool-skill');
     expect(cleaned.length).toBeLessThanOrEqual(3500);
+  });
+
+  it('deterministically extracts installCmd, quickStart steps, and slash-command prompts from raw README', () => {
+    const raw = [
+      '# 100x Engineer Skill',
+      '',
+      '## Installation',
+      '```bash',
+      '# install via npx',
+      '$ npx skills add DeadInternetStudios/100x-engineer-skill',
+      '```',
+      '',
+      '## Quick Start',
+      '```sh',
+      'git clone https://github.com/DeadInternetStudios/100x-engineer-skill.git',
+      'cd 100x-engineer-skill',
+      'npm install',
+      '```',
+      '',
+      '## Prompt',
+      '```text',
+      '/100x build a production API with tests',
+      '```',
+    ].join('\n');
+
+    const extracted = extractReadmeQuickStart(raw);
+    expect(extracted.installCmd).toBe('npx skills add DeadInternetStudios/100x-engineer-skill');
+    expect(extracted.prompt).toBe('/100x build a production API with tests');
+    expect(extracted.quickStart).toEqual([
+      'npx skills add DeadInternetStudios/100x-engineer-skill',
+      'git clone https://github.com/DeadInternetStudios/100x-engineer-skill.git',
+      'cd 100x-engineer-skill',
+      'npm install',
+    ]);
   });
 });
