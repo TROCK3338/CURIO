@@ -549,12 +549,21 @@ export interface SearchFilters {
   triage?: boolean;
 }
 
-/** Shared SQL predicate for a smart collection (deterministic for GitHub repos). */
+const ENTITY_TAG_FALLBACKS: Record<Exclude<EntityType, 'repo'>, string[]> = {
+  recipe: ['recipe', 'cooking'],
+  workout: ['workout', 'fitness'],
+  place: ['place', 'restaurant', 'hotel'],
+  product: ['product', 'shopping'],
+  event: ['event'],
+};
+
+/** Shared SQL predicate for a smart collection (deterministic for GitHub repos + tag fallback for others). */
 function entityCondition(type: EntityType): string {
   if (type === 'repo') {
     return `(json_type(entities, '$.repo') = 'object' OR platform = 'github' OR LOWER(url) LIKE 'https://github.com/%/%' OR LOWER(url) LIKE 'http://github.com/%/%' OR LOWER(url) LIKE 'https://www.github.com/%/%' OR LOWER(url) LIKE 'http://www.github.com/%/%')`;
   }
-  return `json_type(entities, '$.${type}') = 'object'`;
+  const tags = ENTITY_TAG_FALLBACKS[type].map(t => `'${t}'`).join(', ');
+  return `(json_type(entities, '$.${type}') = 'object' OR (json_valid(items.tags) AND EXISTS (SELECT 1 FROM json_each(items.tags) WHERE json_each.value IN (${tags}))))`;
 }
 
 function buildFilterConditions(filters: SearchFilters): { conditions: string[]; args: (string | number)[] } {

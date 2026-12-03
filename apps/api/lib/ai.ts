@@ -17,7 +17,8 @@ import { PROMPTS } from './prompts.js';
 // Configuration
 // ============================================
 
-const TEXT_MODEL = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
+const PRIMARY_TEXT_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const FALLBACK_TEXT_MODEL = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
 const EMBEDDING_MODEL = '@cf/baai/bge-base-en-v1.5';
 const EMBEDDING_DIMENSIONS = 768; // must match the vector column size in the DB
 
@@ -80,14 +81,22 @@ async function generateText(
   userPrompt: string,
   options: { maxTokens?: number; temperature?: number } = {},
 ): Promise<string> {
-  const result = await runModel<{ response?: unknown }>(TEXT_MODEL, {
+  const payload = {
     messages: [
       { role: 'system', content: PROMPTS.SYSTEM },
       { role: 'user', content: userPrompt },
     ],
     max_tokens: options.maxTokens ?? 1024,
     temperature: options.temperature ?? 0.3,
-  });
+  };
+
+  let result: { response?: unknown };
+  try {
+    result = await runModel<{ response?: unknown }>(PRIMARY_TEXT_MODEL, payload);
+  } catch (err) {
+    console.warn('[AI] Primary 70B model failed, falling back to 8B:', err instanceof Error ? err.message : err);
+    result = await runModel<{ response?: unknown }>(FALLBACK_TEXT_MODEL, payload);
+  }
 
   const out = result.response;
   if (typeof out === 'string') return out;

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, Check, CloudOff, Loader2 } from 'lucide-react';
+import { AlertCircle, Check, CloudOff, FolderPlus, Loader2 } from 'lucide-react';
 import type { SavedItem } from '@curio/shared';
+import { editBoardItems } from '../services/api';
 import { findUrl, saveLink, type SaveOutcome } from '../services/save';
 import { displayTitle } from '../utils/text';
 import { deviceKind, isInstalled } from '../utils/install';
@@ -29,7 +30,10 @@ export function ShareTargetPage() {
     setState({ kind: 'saving' });
     try {
       const outcome = await saveLink(raw);
-      await queryClient.invalidateQueries({ queryKey: ['items'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['items'] }),
+        queryClient.invalidateQueries({ queryKey: ['boards'] }),
+      ]);
       setState({ kind: 'done', outcome });
     } catch (err) {
       setState({ kind: 'error', message: err instanceof Error ? err.message : 'Couldn’t save that link' });
@@ -137,8 +141,29 @@ function leave(fallback: () => void) {
 }
 
 function Saved({ outcome, onDone }: { outcome: SaveOutcome; onDone: () => void }) {
+  const queryClient = useQueryClient();
   const item: SavedItem | null = outcome.status === 'queued' ? null : outcome.item;
   const title = outcome.status === 'queued' ? 'Saved offline' : outcome.status === 'duplicate' ? 'Already saved' : 'Saved';
+  const autoBoard = outcome.status === 'saved' ? outcome.autoBoard : undefined;
+  const suggestedBoard = outcome.status === 'saved' ? outcome.suggestedBoard : undefined;
+  const [boardState, setBoardState] = useState<'auto' | 'undone' | 'suggest' | 'added'>(() =>
+    autoBoard ? 'auto' : suggestedBoard ? 'suggest' : 'undone',
+  );
+
+  const toggleAutoUndo = async () => {
+    if (!item || !autoBoard) return;
+    await editBoardItems(autoBoard.id, 'remove', [item.id]);
+    setBoardState('undone');
+    void queryClient.invalidateQueries({ queryKey: ['boards'] });
+  };
+
+  const acceptSuggested = async () => {
+    if (!item || !suggestedBoard) return;
+    await editBoardItems(suggestedBoard.id, 'add', [item.id]);
+    setBoardState('added');
+    void queryClient.invalidateQueries({ queryKey: ['boards'] });
+  };
+
   return (
     <div className="text-center animate-in">
       <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-success/15 text-success">
@@ -146,6 +171,35 @@ function Saved({ outcome, onDone }: { outcome: SaveOutcome; onDone: () => void }
       </span>
       <h1 className="mt-5 text-2xl font-bold">{title}</h1>
       {item && <p className="mx-auto mt-1.5 max-w-xs text-muted-foreground line-clamp-2">{displayTitle(item)}</p>}
+
+      {autoBoard && boardState === 'auto' && (
+        <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-primary/35 bg-primary/10 px-3.5 py-1.5 text-xs font-semibold">
+          <span>
+            Added to {autoBoard.emoji ? `${autoBoard.emoji} ` : ''}{autoBoard.name}
+          </span>
+          <button type="button" onClick={() => void toggleAutoUndo()} className="text-primary hover:underline">
+            Undo
+          </button>
+        </div>
+      )}
+
+      {suggestedBoard && boardState === 'suggest' && (
+        <button
+          type="button"
+          onClick={() => void acceptSuggested()}
+          className="mt-4 inline-flex items-center gap-1.5 rounded-full border bg-elevated px-3.5 py-1.5 text-xs font-semibold hover:bg-accent"
+        >
+          <FolderPlus className="h-3.5 w-3.5 text-primary" />
+          Add to {suggestedBoard.emoji ? `${suggestedBoard.emoji} ` : ''}{suggestedBoard.name}?
+        </button>
+      )}
+
+      {suggestedBoard && boardState === 'added' && (
+        <p className="mt-4 text-xs font-semibold text-success">
+          Added to {suggestedBoard.emoji ? `${suggestedBoard.emoji} ` : ''}{suggestedBoard.name}
+        </p>
+      )}
+
       <button type="button" onClick={onDone} className="pressable mt-8 h-12 w-full rounded-2xl bg-primary font-semibold text-primary-foreground">Done</button>
       {item && <Link to={`/item/${item.id}`} replace className="mt-3 block text-sm font-medium text-muted-foreground">View in CURIO</Link>}
     </div>

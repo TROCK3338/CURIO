@@ -8,8 +8,10 @@ import type { SavedItem } from '@curio/shared';
 import { ingestItem } from './api';
 import { addToQueue, saveItemLocally } from './indexeddb';
 
+export type BoardHint = { id: string; name: string; emoji: string | null };
+
 export type SaveOutcome =
-  | { status: 'saved'; item: SavedItem }
+  | { status: 'saved'; item: SavedItem; autoBoard?: BoardHint; suggestedBoard?: BoardHint }
   | { status: 'duplicate'; item: SavedItem }
   | { status: 'queued' };
 
@@ -53,7 +55,12 @@ export async function saveLink(raw: string, userNote?: string): Promise<SaveOutc
       throw new Error(result.error || 'The server did not confirm the save.');
     }
     await saveItemLocally(result.item);
-    return { status: result.message === 'Already saved' ? 'duplicate' : 'saved', item: result.item };
+    return {
+      status: result.message === 'Already saved' ? 'duplicate' : 'saved',
+      item: result.item,
+      ...(result.autoBoard ? { autoBoard: result.autoBoard } : {}),
+      ...(result.suggestedBoard ? { suggestedBoard: result.suggestedBoard } : {}),
+    };
   } catch (error) {
     // fetch() throws TypeError only for network failures: queue those, surface everything else
     if (error instanceof TypeError) return queue();

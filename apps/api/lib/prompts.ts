@@ -12,8 +12,8 @@ Be concise, accurate, and helpful. Never hallucinate. If unsure, say so.`,
 Follow with 1-2 short sentences of actionable details or key takeaways.
 Be specific, not generic. No fluff.`,
 
-  TAG: `Analyze the content and return 3-8 relevant tags.
-Tags should be lowercase, singular, from this preferred vocabulary:
+  TAG: `Analyze the content and return 2-4 specific, high-signal tags (no generic filler).
+Tags should be lowercase, singular, preferring:
 ["design", "ui", "ux", "coding", "programming", "javascript", "react", "python", "ai", "ml", "productivity", "learning", "tutorial", "inspiration", "reference", "recipe", "cooking", "food", "workout", "fitness", "health", "travel", "place", "restaurant", "hotel", "product", "shopping", "tech", "gadget", "book", "article", "video", "podcast", "music", "art", "photography", "business", "finance", "investing", "career", "marketing", "writing", "creative", "minimalism", "organization", "mental-health", "meditation", "science", "space", "history", "philosophy", "psychology", "education", "language", "diy", "craft", "home", "garden", "fashion", "beauty", "style"]
 
 Also include platform-specific tags: ["instagram", "tiktok", "x", "youtube", "reels", "shorts", "tweet", "thread"]`,

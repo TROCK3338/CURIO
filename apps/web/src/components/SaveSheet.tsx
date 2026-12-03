@@ -61,13 +61,19 @@ export function SaveSheet({ open, onClose, initialUrl = '' }: SaveSheetProps) {
     setError(null);
     try {
       const result = await saveLink(url, note);
-      await queryClient.invalidateQueries({ queryKey: ['items'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['items'] }),
+        queryClient.invalidateQueries({ queryKey: ['boards'] }),
+      ]);
       onClose();
       if (result.status === 'queued') {
         infoToast('Saved offline', 'It will sync when you’re back online');
       } else if (result.status === 'duplicate') {
         infoToast('Already in your library', displayTitle(result.item));
         navigate(`/item/${result.item.id}`);
+      } else if (result.autoBoard) {
+        const boardLabel = `${result.autoBoard.emoji ? `${result.autoBoard.emoji} ` : ''}${result.autoBoard.name}`;
+        successToast(`Saved to ${boardLabel}`, displayTitle(result.item));
       } else {
         successToast('Saved to CURIO', displayTitle(result.item));
       }

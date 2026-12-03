@@ -176,6 +176,8 @@ export interface IngestResponse {
   message?: string;
   /** Short line for the iOS Shortcut notification */
   notification?: string;
+  autoBoard?: { id: string; name: string; emoji: string | null };
+  suggestedBoard?: { id: string; name: string; emoji: string | null };
 }
 
 export interface SearchRequest {

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { requireAuth, setCorsHeaders } from './lib/auth.js';
 import { getDb, initializeSchema, rowToItem, upsertItem } from './lib/db.js';
 import { enrichItem } from './lib/enrich.js';
+import { classifyIntoBoards, type RagClassification } from './lib/ragClassify.js';
 import { detectPlatform, extractShortcode, buildCanonicalUrl } from './lib/extractor.js';
 import type { IngestResponse } from './lib/types';
 
@@ -154,12 +155,41 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // Store in database
     await upsertItem(item);
 
+    // RAG nearest-neighbor board classification (best-effort; never fails a save)
+    let classification: RagClassification = {};
+    if (item.embedding) {
+      try {
+        classification = await classifyIntoBoards(userId, item.id, item.embedding);
+      } catch (err) {
+        console.warn('[Ingest] RAG board classification failed:', err);
+      }
+    }
+
     // Return success (omit embedding for response size)
     const { embedding: _, enrichmentAttempts: _attempts, ...responseItem } = item;
+    const baseNotif = notificationText('Saved to CURIO', responseItem.title, responseItem.platform);
+    const boardSuffix = classification.autoBoard
+      ? ` \u2192 ${classification.autoBoard.emoji ? `${classification.autoBoard.emoji} ` : ''}${classification.autoBoard.name}`
+      : '';
+
     return res.status(200).json({
       success: true,
       item: responseItem,
-      notification: notificationText('Saved to CURIO', responseItem.title, responseItem.platform),
+      notification: `${baseNotif}${boardSuffix}`,
+      ...(classification.autoBoard ? {
+        autoBoard: {
+          id: classification.autoBoard.id,
+          name: classification.autoBoard.name,
+          emoji: classification.autoBoard.emoji,
+        },
+      } : {}),
+      ...(classification.suggestedBoard ? {
+        suggestedBoard: {
+          id: classification.suggestedBoard.id,
+          name: classification.suggestedBoard.name,
+          emoji: classification.suggestedBoard.emoji,
+        },
+      } : {}),
     } as IngestResponse);
 
   } catch (error) {
