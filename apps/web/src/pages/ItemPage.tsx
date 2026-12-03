@@ -12,7 +12,6 @@ import {
   MapPin,
   MoreHorizontal,
   Pencil,
-  RefreshCw,
   RotateCcw,
   Share,
   Sparkles,
@@ -324,7 +323,6 @@ export function ItemPage() {
       <Sheet open={menuOpen} onClose={() => setMenuOpen(false)}>
         <div className="divide-y overflow-hidden rounded-2xl border bg-elevated">
           <MenuRow icon={Pencil} label="Edit title, note & tags" onClick={() => { setMenuOpen(false); setEditOpen(true); }} />
-          <MenuRow icon={RefreshCw} label="Re-run AI" hint="Fresh summary, tags and details" onClick={reprocess} />
           <MenuRow icon={Copy} label="Copy link" onClick={() => { setMenuOpen(false); void copyLink(); }} />
         </div>
         <div className="mt-3 overflow-hidden rounded-2xl border bg-elevated">
