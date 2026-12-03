@@ -198,6 +198,7 @@ export interface SearchResponse {
 
 export interface ChatRequest {
   message: string;
+  itemId?: string;
   contextLimit?: number;        // Number of items to include in context
   filter?: {
     platform?: Platform;
@@ -211,6 +212,7 @@ export interface ChatResponse {
   answer: string;
   citations: ChatCitation[];
   relatedItems: SavedItem[];
+  source?: 'rag' | 'ai';
 }
 
 export interface ChatCitation {

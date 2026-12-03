@@ -29,6 +29,7 @@ import { useBoards, useBoardsForItem } from '../hooks/useBoards';
 import { BoardPicker, boardLabel } from '../components/BoardPicker';
 import { Cover } from '../components/Cover';
 import { Sheet } from '../components/Sheet';
+import { AskItemOrb } from '../components/AskItemOrb';
 import { SaveRow, SaveRowSkeleton, shareItem, timeAgo } from '../components/SaveCard';
 import { useErrorToast, useSuccessToast } from '../components/ui/Toast';
 import { COLLECTIONS, calendarUrl, isCollectionType, mapsUrl } from '../utils/collections';
@@ -348,6 +349,8 @@ export function ItemPage() {
           )
         }
       />
+
+      {!item.deletedAt && <AskItemOrb item={item} />}
     </article>
   );
 }

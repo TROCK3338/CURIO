@@ -118,6 +118,63 @@
   .pr-safe {
     padding-right: env(safe-area-inset-right);
   }
+
+  /* Siri / Zomato-style full-viewport aurora edge glow for the AI Orb */
+  .curio-aurora-edge {
+    box-shadow:
+      inset 0 0 28px 6px rgba(168, 85, 247, 0.55),
+      inset 0 0 68px 10px rgba(236, 72, 153, 0.35),
+      inset 0 0 110px 12px rgba(99, 102, 241, 0.25);
+    animation: curioAuroraBreathe 3.2s ease-in-out infinite;
+  }
+
+  .curio-aurora-thinking {
+    animation: curioAuroraThinking 1.3s ease-in-out infinite;
+  }
+
+  .curio-orb-glow {
+    box-shadow:
+      0 10px 28px -6px rgba(168, 85, 247, 0.65),
+      0 0 0 1px rgba(255, 255, 255, 0.18);
+    animation: curioOrbPulse 3.6s ease-in-out infinite;
+  }
+}
+
+@keyframes curioAuroraBreathe {
+  0%, 100% {
+    opacity: 0.78;
+    filter: hue-rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    filter: hue-rotate(18deg);
+  }
+}
+
+@keyframes curioAuroraThinking {
+  0%, 100% {
+    opacity: 0.75;
+    filter: hue-rotate(-12deg) saturate(1.15);
+  }
+  50% {
+    opacity: 1;
+    filter: hue-rotate(28deg) saturate(1.35);
+  }
+}
+
+@keyframes curioOrbPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow:
+      0 10px 26px -6px rgba(168, 85, 247, 0.6),
+      0 0 0 1px rgba(255, 255, 255, 0.18);
+  }
+  50% {
+    transform: scale(1.03);
+    box-shadow:
+      0 14px 34px -4px rgba(236, 72, 153, 0.7),
+      0 0 0 4px rgba(168, 85, 247, 0.18);
+  }
 }
 
 /* Thin, quiet scrollbars on desktop */

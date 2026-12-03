@@ -237,6 +237,115 @@ Tags: ${item.tags.join(', ')}
   }
 }
 
+export const NOT_IN_SAVE_SENTINEL = '[NOT_IN_SAVE]';
+
+/** Returns true when the Tier 1 RAG model signalled that the save/library lacks the answer. */
+export function isNotInSaveResponse(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (/^\[NOT_IN_SAVE\]/i.test(trimmed)) return true;
+  return /(?:^|\s)\[NOT_IN_SAVE\](?:\s|$)/i.test(trimmed);
+}
+
+function formatPrimarySaveContext(item: SavedItem, extraContent?: string): string {
+  const lines: string[] = [
+    `Title: ${item.title || 'Untitled'}`,
+    `Platform: ${item.platform}`,
+    `URL: ${item.url}`,
+  ];
+  if (item.authorUsername || item.authorDisplayName) {
+    lines.push(`Author: ${item.authorDisplayName || item.authorUsername}`);
+  }
+  if (item.summary) lines.push(`Summary: ${item.summary.slice(0, 1000)}`);
+  if (item.userNote) lines.push(`User Note: ${item.userNote.slice(0, 1200)}`);
+  if (item.tags.length > 0) lines.push(`Tags: ${item.tags.join(', ')}`);
+
+  if (item.entities && Object.keys(item.entities).length > 0) {
+    const entityJson = JSON.stringify(item.entities);
+    if (entityJson.length > 2) {
+      lines.push(`Extracted Details: ${entityJson.slice(0, 1500)}`);
+    }
+  }
+  if (extraContent && extraContent.trim()) {
+    lines.push(`Additional Content:\n${extraContent.trim().slice(0, 2500)}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * 2-tier per-item Q&A:
+ *   Tier 1 (RAG): Answers strictly from this save + up to 3 related saves.
+ *                 If not covered, model returns [NOT_IN_SAVE].
+ *   Tier 2 (AI):  Falls back to general AI knowledge in the topic context of this save.
+ */
+export async function askAboutItem(
+  question: string,
+  item: SavedItem,
+  relatedItems: SavedItem[],
+  extraContent?: string,
+): Promise<ChatResult & { source: 'rag' | 'ai' }> {
+  const primaryBlock = formatPrimarySaveContext(item, extraContent);
+
+  let relatedContext = '';
+  const usedRelated: SavedItem[] = [];
+  let remaining = Math.max(0, MAX_CHAT_CONTEXT_CHARS - primaryBlock.length);
+
+  for (const [i, rel] of relatedItems.slice(0, 3).entries()) {
+    const block = `[${i + 1}] ${rel.title || 'Untitled'} (${rel.platform})\nURL: ${rel.url}\nSummary: ${(rel.summary || rel.userNote || 'No summary').slice(0, 350)}\nTags: ${rel.tags.join(', ')}`;
+    if (block.length > remaining) break;
+    relatedContext += (relatedContext ? '\n---\n' : '') + block;
+    remaining -= block.length;
+    usedRelated.push(rel);
+  }
+
+  const ragPrompt = `You are CURIO's helpful assistant answering a question about one specific saved item.
+
+PRIMARY SAVE:
+${primaryBlock}
+${relatedContext ? `\nRELATED SAVES IN USER'S LIBRARY:\n${relatedContext}\n` : ''}
+RULES:
+1. Answer concisely and directly using ONLY facts from the PRIMARY SAVE (and RELATED SAVES if relevant, citing them inline as [1], [2], etc.).
+2. Do NOT use outside knowledge or guess missing details.
+3. If the question cannot be answered from the PRIMARY SAVE or RELATED SAVES above, reply with ONLY this exact token and nothing else: ${NOT_IN_SAVE_SENTINEL}
+
+Question: ${question}`;
+
+  try {
+    const tier1 = (await generateText(ragPrompt, { maxTokens: 700, temperature: 0.2 })).trim();
+
+    if (!isNotInSaveResponse(tier1)) {
+      return {
+        answer: tier1,
+        citations: citationsFromAnswer(tier1, usedRelated),
+        source: 'rag',
+      };
+    }
+
+    const aiPrompt = `You are CURIO's helpful AI assistant. The user is viewing this saved item and asked a question that isn't directly answered in the saved text:
+
+Saved item: ${item.title || 'Untitled'} (${item.platform})
+URL: ${item.url}
+${item.summary ? `Summary: ${item.summary.slice(0, 400)}\n` : ''}
+Answer the user's question clearly and concisely using general knowledge in the context of this save. Do not invent claims about other items in the user's library.
+
+Question: ${question}`;
+
+    const tier2 = (await generateText(aiPrompt, { maxTokens: 800, temperature: 0.4 })).trim();
+    return {
+      answer: tier2 || 'Sorry, I could not generate an answer right now.',
+      citations: [],
+      source: 'ai',
+    };
+  } catch (error) {
+    console.error('[AI] askAboutItem failed:', error);
+    return {
+      answer: 'Sorry, I encountered an error while processing your question.',
+      citations: [],
+      source: 'ai',
+    };
+  }
+}
+
 /**
  * Maps the [n] markers the model wrote back to the numbered context items,
  * in the order they were first cited. Out-of-range numbers are ignored.

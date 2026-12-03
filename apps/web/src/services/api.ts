@@ -120,6 +120,7 @@ export async function searchItems(params: SearchParams = {}): Promise<SearchResp
 
 export interface ChatParams {
   message: string;
+  itemId?: string;
   contextLimit?: number;
   filter?: {
     platform?: string;
