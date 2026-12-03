@@ -476,7 +476,7 @@ function EntityDetail({ type, data }: { type: string; data: Record<string, any> 
         </p>
       )}
 
-      {type === 'repo' && <RepoDetail data={data} steps={list(data.quickStart)} topics={list(data.topics)} />}
+      {type === 'repo' && <RepoDetail data={data} steps={list(data.quickStart)} />}
 
       {!known && (
         <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1 text-sm">
@@ -567,10 +567,10 @@ function InlineCommandBox({ code }: { code: string }) {
   );
 }
 
-function RepoDetail({ data, steps, topics }: { data: Record<string, any>; steps: string[]; topics: string[] }) {
+function RepoDetail({ data, steps }: { data: Record<string, any>; steps: string[] }) {
   const [copiedAll, setCopiedAll] = useState(false);
   const stars = formatStars(data.stars);
-  const hasStats = Boolean(stars || data.language || data.license || topics.length > 0);
+  const hasStats = Boolean(stars || data.language || data.license);
   const whatItDoes = typeof data.whatItDoes === 'string' ? data.whatItDoes.trim() : '';
   const valueAdd = typeof data.valueAdd === 'string' ? data.valueAdd.trim() : '';
   const installCmd = typeof data.installCmd === 'string' ? data.installCmd.trim() : '';
@@ -597,9 +597,6 @@ function RepoDetail({ data, steps, topics }: { data: Record<string, any>; steps:
           )}
           {data.language && <span className="rounded-full bg-background/70 px-2.5 py-0.5 font-medium">{data.language}</span>}
           {data.license && <span className="rounded-full bg-background/70 px-2.5 py-0.5 text-muted-foreground">{data.license}</span>}
-          {topics.slice(0, 4).map(t => (
-            <span key={t} className="rounded-full bg-background/50 px-2 py-0.5 text-[11px] text-muted-foreground">#{t}</span>
-          ))}
         </div>
       )}
 

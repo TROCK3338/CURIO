@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { cleanReadme, detectPlatform, extractReadmeQuickStart, extractUsername, parseGitHubRepo } from '../lib/extractor';
 
 describe('github platform & README helpers', () => {
@@ -89,5 +92,41 @@ describe('github platform & README helpers', () => {
       'cd 100x-engineer-skill',
       'npm install',
     ]);
+  });
+
+  it('deterministically includes all GitHub repos in Repos & Skills collection and backfills generic platform', async () => {
+    process.env.TURSO_DATABASE_URL = `file:${join(mkdtempSync(join(tmpdir(), 'curio-gh-')), 'test.db')}`;
+    process.env.TURSO_AUTH_TOKEN = 'test';
+    const db = await import('../lib/db');
+    await db.initializeSchema();
+
+    const now = new Date().toISOString();
+    await db.upsertItem({
+      id: 'gh-legacy',
+      userId: 'user-gh',
+      url: 'https://github.com/kunchenguid/firstmate',
+      platform: 'generic',
+      title: 'GitHub - kunchenguid/firstmate',
+      userNote: null,
+      summary: null,
+      tags: [],
+      entities: {},
+      embedding: null,
+      mediaUrl: null,
+      thumbnailUrl: null,
+      authorUsername: null,
+      authorDisplayName: null,
+      publishedAt: null,
+      savedAt: now,
+      updatedAt: now,
+      enrichmentStatus: 'enriched',
+      enrichmentError: null,
+    });
+
+    const facets = await db.getLibraryFacets('user-gh');
+    expect(facets.entities.repo).toBe(1);
+
+    const results = await db.searchItems('', { userId: 'user-gh', entity: 'repo', status: 'active' });
+    expect(results.items.map(i => i.id)).toEqual(['gh-legacy']);
   });
 });

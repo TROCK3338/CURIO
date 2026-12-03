@@ -244,6 +244,13 @@ export function initializeSchema(): Promise<void> {
       if (!itemColumns.rows.some(r => String(r.name) === 'triaged_at')) {
         await client.execute(`ALTER TABLE items ADD COLUMN triaged_at TEXT`);
       }
+      // Backfill older GitHub saves that were saved as 'generic' before 'github' existed
+      await client.execute(`
+        UPDATE items SET platform = 'github'
+        WHERE platform = 'generic'
+          AND (LOWER(url) LIKE 'https://github.com/%/%' OR LOWER(url) LIKE 'http://github.com/%/%'
+               OR LOWER(url) LIKE 'https://www.github.com/%/%' OR LOWER(url) LIKE 'http://www.github.com/%/%')
+      `);
       // "Done" now means "clear to the Bin": move saves marked done before that change
       // into Recently deleted with a fresh retention window (a no-op once migrated)
       await client.execute({
@@ -542,6 +549,14 @@ export interface SearchFilters {
   triage?: boolean;
 }
 
+/** Shared SQL predicate for a smart collection (deterministic for GitHub repos). */
+function entityCondition(type: EntityType): string {
+  if (type === 'repo') {
+    return `(json_type(entities, '$.repo') = 'object' OR platform = 'github' OR LOWER(url) LIKE 'https://github.com/%/%' OR LOWER(url) LIKE 'http://github.com/%/%' OR LOWER(url) LIKE 'https://www.github.com/%/%' OR LOWER(url) LIKE 'http://www.github.com/%/%')`;
+  }
+  return `json_type(entities, '$.${type}') = 'object'`;
+}
+
 function buildFilterConditions(filters: SearchFilters): { conditions: string[]; args: (string | number)[] } {
   const conditions: string[] = [];
   const args: (string | number)[] = [];
@@ -582,7 +597,7 @@ function buildFilterConditions(filters: SearchFilters): { conditions: string[]; 
 
   if (filters.entity && (ENTITY_TYPES as readonly string[]).includes(filters.entity)) {
     // Safe to inline: whitelisted above
-    conditions.push(`json_type(entities, '$.${filters.entity}') = 'object'`);
+    conditions.push(entityCondition(filters.entity));
   }
 
   // Deleted saves only ever show up in the Recently deleted list
@@ -736,7 +751,7 @@ export interface LibraryFacets {
 export async function getLibraryFacets(userId: string): Promise<LibraryFacets> {
   const db = getDb();
   const entityCounts = ENTITY_TYPES.map(
-    t => `SUM(CASE WHEN json_type(entities, '$.${t}') = 'object' THEN 1 ELSE 0 END) AS ${t}`,
+    t => `SUM(CASE WHEN ${entityCondition(t)} THEN 1 ELSE 0 END) AS ${t}`,
   ).join(', ');
 
   const active = `done_at IS NULL AND deleted_at IS NULL`;
