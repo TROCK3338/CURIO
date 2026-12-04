@@ -47,12 +47,12 @@ export function Sheet({ open, onClose, title, children, className }: SheetProps)
       >
         <div className="mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-muted-foreground/30 sm:hidden" />
         {title && (
-          <div className="flex items-center justify-between px-5 pt-3 pb-1">
-            <h2 className="text-lg font-semibold">{title}</h2>
+          <div className="flex items-center justify-between gap-3 px-5 pt-3 pb-1">
+            <h2 className="min-w-0 flex-1 truncate text-base font-semibold">{title}</h2>
             <button
               type="button"
               onClick={onClose}
-              className="-mr-2 rounded-full p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="-mr-2 shrink-0 rounded-full p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
               aria-label="Close"
             >
               <X className="h-5 w-5" />

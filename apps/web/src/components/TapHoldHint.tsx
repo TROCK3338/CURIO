@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Hand, MousePointerClick } from 'lucide-react';
+import { Hand } from 'lucide-react';
 
 const SEEN_KEY = 'curio.taphold-hint.seen';
+
+function isTouchDevice(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+}
 
 function wasSeen(): boolean {
   try {
@@ -20,16 +24,16 @@ function markSeen(): void {
 }
 
 /**
- * First-time coachmark teaching users about the tap-and-hold (or right-click)
+ * First-time coachmark teaching mobile/touch users about the tap-and-hold
  * radial menu on any save card. Dismisses permanently the first time they use it
- * or tap "Got it".
+ * or tap "Got it". Hidden on desktop where cards already have the ⋯ button.
  */
 export function TapHoldHint() {
   const [seen, setSeen] = useState(wasSeen);
-  const [isTouch, setIsTouch] = useState(true);
+  const [isTouch, setIsTouch] = useState(isTouchDevice);
 
   useEffect(() => {
-    setIsTouch(window.matchMedia?.('(pointer: coarse)').matches ?? true);
+    setIsTouch(isTouchDevice());
     const onUsed = () => {
       markSeen();
       setSeen(true);
@@ -38,7 +42,7 @@ export function TapHoldHint() {
     return () => window.removeEventListener('curio:longpress-used', onUsed);
   }, []);
 
-  if (seen) return null;
+  if (seen || !isTouch) return null;
 
   const dismiss = () => {
     markSeen();
@@ -48,23 +52,15 @@ export function TapHoldHint() {
   return (
     <div className="flex items-center gap-3 rounded-2xl border border-primary/30 bg-card px-3.5 py-2.5 animate-in">
       <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
-        {isTouch ? (
-          <>
-            <span className="absolute inset-0 animate-ping rounded-xl bg-primary/25" />
-            <Hand className="relative h-4 w-4" />
-          </>
-        ) : (
-          <MousePointerClick className="h-4 w-4" />
-        )}
+        <span className="absolute inset-0 animate-ping rounded-xl bg-primary/25" />
+        <Hand className="relative h-4 w-4" />
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-[13.5px] font-semibold leading-tight">
-          {isTouch ? 'Tip: Tap & hold any save' : 'Tip: Right-click any save'}
+          Tip: Tap &amp; hold any save
         </p>
         <p className="text-[12.5px] text-muted-foreground">
-          {isTouch
-            ? 'Drag to add to a board, clear, or share'
-            : 'Quickly add to a board, clear, or share'}
+          Drag to add to a board, clear, or share
         </p>
       </div>
       <button
