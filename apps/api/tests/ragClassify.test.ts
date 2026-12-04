@@ -8,7 +8,7 @@ process.env.TURSO_AUTH_TOKEN = 'test';
 
 const db = await import('../lib/db');
 const boards = await import('../lib/boards');
-const { classifyIntoBoards } = await import('../lib/ragClassify');
+const { classifyIntoBoards, suggestBoardsForUnboarded } = await import('../lib/ragClassify');
 
 function unitVec(dims: [number, number, number]): number[] {
   const vec = new Array<number>(768).fill(0);
@@ -103,5 +103,26 @@ describe('RAG nearest-neighbor board classification & Smart Collection fallbacks
 
     const recipes = await db.searchItems('', { userId: 'user-rag', entity: 'recipe', status: 'active' });
     expect(recipes.items.map(i => i.id)).toEqual(['pasta-reel']);
+  });
+
+  it('suggests matching boards for unboarded saves and skips unrelated ones', async () => {
+    const books = await boards.createBoard('user-rag', { name: 'Books', emoji: '📚' });
+    // Seed 1 book item inside Books board on an orthogonal axis (index 3)
+    const bookSeed = new Array<number>(768).fill(0);
+    bookSeed[3] = 1;
+    await db.upsertItem(makeItem('book-seed', 'user-rag', bookSeed, ['books']));
+    await boards.addToBoard(books.id, 'user-rag', ['book-seed']);
+
+    // Unboarded book reel close to book-seed (cos distance ~ 0.005 <= 0.36)
+    const unboardedBook = new Array<number>(768).fill(0);
+    unboardedBook[3] = 0.995;
+    unboardedBook[4] = 0.1;
+    await db.upsertItem(makeItem('new-book-reel', 'user-rag', unboardedBook, ['reading']));
+
+    const suggestions = await suggestBoardsForUnboarded('user-rag');
+    expect(suggestions['new-book-reel']?.id).toBe(books.id);
+    expect(suggestions['new-book-reel']?.name).toBe('Books');
+    expect(suggestions['new-repo']).toBeUndefined();
+    expect(suggestions['pasta-reel']).toBeUndefined();
   });
 });

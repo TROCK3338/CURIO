@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { SavedItem } from '@curio/shared';
+import type { BoardSuggestion } from '../services/api';
 import { Check, FolderPlus, Minus, X } from 'lucide-react';
 import { PinCard, pinRatio } from './SaveCard';
 import { Masonry, useMasonryColumns } from './Masonry';
@@ -17,11 +18,22 @@ export interface Selection {
  * The Pinterest grid with every card behaviour: long-press menu, ⋯ sheet,
  * "Save to board", and select mode (tap cards to pick several).
  */
-export function SaveGrid({ items, boardId, selection, onToggle }: {
+export function SaveGrid({
+  items,
+  boardId,
+  selection,
+  onToggle,
+  suggestions,
+  onAcceptSuggestion,
+  onDismissSuggestion,
+}: {
   items: SavedItem[];
   boardId?: string;
   selection?: Selection;
   onToggle?: (id: string) => void;
+  suggestions?: Record<string, BoardSuggestion>;
+  onAcceptSuggestion?: (item: SavedItem, board: BoardSuggestion) => Promise<void> | void;
+  onDismissSuggestion?: (itemId: string) => void;
 }) {
   const columns = useMasonryColumns();
   const [menuItem, setMenuItem] = useState<SavedItem | null>(null);
@@ -62,7 +74,13 @@ export function SaveGrid({ items, boardId, selection, onToggle }: {
           }
           return (
             <LongPress actions={() => actions(item)}>
-              <PinCard item={item} onMenu={setMenuItem} />
+              <PinCard
+                item={item}
+                onMenu={setMenuItem}
+                suggestion={!boardId ? suggestions?.[item.id] : undefined}
+                onAcceptSuggestion={onAcceptSuggestion}
+                onDismissSuggestion={onDismissSuggestion}
+              />
             </LongPress>
           );
         }}

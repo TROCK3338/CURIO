@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Clock, ChevronRight, MoreHorizontal } from 'lucide-react';
+import { Check, Clock, ChevronRight, MoreHorizontal, Plus, X } from 'lucide-react';
 import { format } from 'date-fns';
 import type { SavedItem } from '@curio/shared';
+import type { BoardSuggestion } from '../services/api';
 import { Cover } from './Cover';
 import { cn } from '../utils/cn';
 import { platformMeta } from '../utils/platform';
@@ -93,7 +94,19 @@ export function pinRatio(item: SavedItem): number {
 }
 
 /** Image at its natural shape, a small platform mark, then one line of title and a ⋯ menu. */
-export function PinCard({ item, onMenu }: { item: SavedItem; onMenu: (item: SavedItem) => void }) {
+export function PinCard({
+  item,
+  onMenu,
+  suggestion,
+  onAcceptSuggestion,
+  onDismissSuggestion,
+}: {
+  item: SavedItem;
+  onMenu: (item: SavedItem) => void;
+  suggestion?: BoardSuggestion;
+  onAcceptSuggestion?: (item: SavedItem, board: BoardSuggestion) => Promise<void> | void;
+  onDismissSuggestion?: (itemId: string) => void;
+}) {
   const meta = platformMeta(item.platform);
   const PlatformIcon = meta.icon;
   const title = displayTitle(item);
@@ -138,7 +151,91 @@ export function PinCard({ item, onMenu }: { item: SavedItem; onMenu: (item: Save
           <MoreHorizontal className="h-[18px] w-[18px]" />
         </button>
       </div>
+      {suggestion && onAcceptSuggestion && (
+        <BoardSuggestionPill
+          item={item}
+          suggestion={suggestion}
+          onAccept={onAcceptSuggestion}
+          onDismiss={onDismissSuggestion}
+        />
+      )}
     </article>
+  );
+}
+
+function BoardSuggestionPill({
+  item,
+  suggestion,
+  onAccept,
+  onDismiss,
+}: {
+  item: SavedItem;
+  suggestion: BoardSuggestion;
+  onAccept: (item: SavedItem, board: BoardSuggestion) => Promise<void> | void;
+  onDismiss?: (itemId: string) => void;
+}) {
+  const [status, setStatus] = useState<'idle' | 'adding' | 'added' | 'gone'>('idle');
+
+  if (status === 'gone') return null;
+
+  const accept = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (status !== 'idle') return;
+    setStatus('adding');
+    try {
+      await onAccept(item, suggestion);
+      setStatus('added');
+      window.setTimeout(() => setStatus('gone'), 950);
+    } catch {
+      setStatus('idle');
+    }
+  };
+
+  const dismiss = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setStatus('gone');
+    onDismiss?.(item.id);
+  };
+
+  return (
+    <div
+      className={cn(
+        'mt-1.5 flex items-center gap-1 rounded-xl border px-2 py-1 text-[11.5px] font-medium transition-all duration-300',
+        status === 'added'
+          ? 'scale-[1.02] border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+          : 'border-primary/25 bg-primary/10 text-primary hover:bg-primary/15',
+      )}
+    >
+      <button
+        type="button"
+        onClick={accept}
+        disabled={status !== 'idle'}
+        className="flex min-w-0 flex-1 items-center gap-1 text-left"
+      >
+        {status === 'added' ? (
+          <Check className="h-3 w-3 shrink-0" />
+        ) : (
+          <Plus className="h-3 w-3 shrink-0" />
+        )}
+        <span className="truncate">
+          {status === 'added'
+            ? `Added to ${suggestion.name}`
+            : `Add to ${suggestion.emoji ? `${suggestion.emoji} ` : ''}${suggestion.name}`}
+        </span>
+      </button>
+      {status === 'idle' && onDismiss && (
+        <button
+          type="button"
+          onClick={dismiss}
+          aria-label="Dismiss board suggestion"
+          className="shrink-0 rounded-full p-0.5 text-primary/65 hover:bg-primary/20 hover:text-primary"
+        >
+          <X className="h-3 w-3" />
+        </button>
+      )}
+    </div>
   );
 }
 

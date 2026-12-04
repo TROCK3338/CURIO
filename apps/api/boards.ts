@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { requireAuth, setCorsHeaders } from './lib/auth.js';
 import { initializeSchema } from './lib/db.js';
 import { addToBoard, boardsForItem, createBoard, deleteBoard, getBoard, listBoards, removeFromBoard, renameBoard } from './lib/boards.js';
+import { suggestBoardsForUnboarded } from './lib/ragClassify.js';
 
 const ItemIds = z.array(z.string().min(1).max(100)).max(1000);
 const CreateSchema = z.object({ name: z.string().min(1).max(60), emoji: z.string().max(16).nullable().optional(), itemIds: ItemIds.optional() });
@@ -32,6 +33,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     await initializeSchema();
 
     if (req.method === 'GET') {
+      if (req.query.suggestions === '1') {
+        return res.status(200).json({ suggestions: await suggestBoardsForUnboarded(userId) });
+      }
       if (typeof req.query.itemId === 'string') {
         return res.status(200).json({ boardIds: await boardsForItem(req.query.itemId, userId) });
       }

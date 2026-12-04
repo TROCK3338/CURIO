@@ -1,10 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { boardsForItem, createBoard, deleteBoard, editBoardItems, listBoards, renameBoard } from '../services/api';
+import { boardsForItem, createBoard, deleteBoard, editBoardItems, getBoardSuggestions, listBoards, renameBoard } from '../services/api';
 
 export const BOARDS_KEY = ['boards'] as const;
 
 export function useBoards() {
   return useQuery({ queryKey: BOARDS_KEY, queryFn: listBoards, staleTime: 60_000 });
+}
+
+export function useBoardSuggestions(enabled = true) {
+  return useQuery({
+    queryKey: [...BOARDS_KEY, 'suggestions'],
+    queryFn: getBoardSuggestions,
+    enabled,
+    staleTime: 60_000,
+  });
 }
 
 export function useBoardsForItem(itemId: string | undefined) {

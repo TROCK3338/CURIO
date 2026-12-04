@@ -4,12 +4,12 @@ import type { SavedItem } from '@curio/shared';
 import { Link } from 'react-router-dom';
 import { useClusters, useFacets, useInfiniteSearch, useLocalItems } from '../hooks/useItems';
 import { saveItemLocally } from '../services/indexeddb';
-import type { SearchParams } from '../services/api';
+import type { BoardSuggestion, SearchParams } from '../services/api';
 import { PinCardSkeleton } from '../components/SaveCard';
 import { useMasonryColumns } from '../components/Masonry';
 import { SaveGrid, SelectBar, useSelection } from '../components/SaveGrid';
 import { BoardPicker, boardLabel } from '../components/BoardPicker';
-import { useBoards } from '../hooks/useBoards';
+import { useBoards, useBoardSuggestions, useEditBoardItems } from '../hooks/useBoards';
 import { useClearMany } from '../hooks/useClear';
 import { useOpenSaveSheet } from '../components/Layout';
 import { QuickSaveNudge } from '../components/QuickSaveNudge';
@@ -19,6 +19,7 @@ import { COLLECTIONS, COLLECTION_TYPES } from '../utils/collections';
 import { cn } from '../utils/cn';
 
 const REVIEW_DISMISSED_KEY = 'curio.review.dismissedWeek';
+const SUGGESTION_DISMISSED_KEY = 'curio.board-suggestions.dismissed';
 
 function currentWeekKey(): string {
   const now = new Date();
@@ -42,6 +43,15 @@ export function HomePage() {
   const columns = useMasonryColumns();
   const [tabKey, setTabKey] = useState('all');
   const { data: boards } = useBoards();
+  const editBoardItems = useEditBoardItems();
+  const [dismissedSuggestions, setDismissedSuggestions] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(SUGGESTION_DISMISSED_KEY);
+      return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
   const sel = useSelection();
   const clearMany = useClearMany();
   const [pickerIds, setPickerIds] = useState<string[]>([]);
@@ -95,6 +105,29 @@ export function HomePage() {
 
   const total = facets?.total ?? 0;
   const isEmpty = !feed.isLoading && !offline && total === 0 && tab.key === 'all';
+
+  const { data: rawSuggestions } = useBoardSuggestions(tab.key === 'all' && !offline && (boards?.length ?? 0) > 0);
+  const suggestions = useMemo(() => {
+    if (!rawSuggestions || tab.key !== 'all') return undefined;
+    const filtered: Record<string, BoardSuggestion> = {};
+    for (const [id, s] of Object.entries(rawSuggestions)) {
+      if (!dismissedSuggestions.has(id)) filtered[id] = s;
+    }
+    return filtered;
+  }, [rawSuggestions, dismissedSuggestions, tab.key]);
+
+  const acceptSuggestion = async (item: SavedItem, board: BoardSuggestion) => {
+    await editBoardItems.mutateAsync({ boardId: board.id, action: 'add', itemIds: [item.id] });
+  };
+
+  const dismissSuggestion = (itemId: string) => {
+    setDismissedSuggestions(prev => {
+      const next = new Set(prev);
+      next.add(itemId);
+      try { localStorage.setItem(SUGGESTION_DISMISSED_KEY, JSON.stringify([...next].slice(-200))); } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   return (
     <div className="space-y-4">
@@ -187,7 +220,15 @@ export function HomePage() {
           {Array.from({ length: columns * 2 }, (_, i) => <PinCardSkeleton key={i} tall={i % 3 === 0} />)}
         </div>
       ) : (
-        <SaveGrid key={tab.key} items={items} selection={sel.selection} onToggle={sel.toggle} />
+        <SaveGrid
+          key={tab.key}
+          items={items}
+          selection={sel.selection}
+          onToggle={sel.toggle}
+          suggestions={suggestions}
+          onAcceptSuggestion={acceptSuggestion}
+          onDismissSuggestion={dismissSuggestion}
+        />
       )}
       <div ref={sentinel} />
       {feed.isFetchingNextPage && <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>}

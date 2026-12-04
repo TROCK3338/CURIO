@@ -282,6 +282,17 @@ export async function boardsForItem(itemId: string): Promise<string[]> {
   return (await fetchJson<{ boardIds: string[] }>(`/boards?itemId=${encodeURIComponent(itemId)}`)).boardIds;
 }
 
+export interface BoardSuggestion {
+  id: string;
+  name: string;
+  emoji: string | null;
+  distance: number;
+}
+
+export async function getBoardSuggestions(): Promise<Record<string, BoardSuggestion>> {
+  return (await fetchJson<{ suggestions: Record<string, BoardSuggestion> }>('/boards?suggestions=1')).suggestions;
+}
+
 export async function createBoard(name: string, emoji: string | null, itemIds: string[] = []): Promise<Board> {
   return fetchJson<Board>('/boards', { method: 'POST', body: JSON.stringify({ name, emoji, itemIds }) });
 }

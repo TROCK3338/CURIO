@@ -182,3 +182,102 @@ export async function classifyIntoBoards(
 
   return {};
 }
+
+export interface BoardSuggestion {
+  id: string;
+  name: string;
+  emoji: string | null;
+  distance: number;
+}
+
+function blobToFloat32(raw: unknown): Float32Array | null {
+  if (!raw) return null;
+  if (raw instanceof ArrayBuffer) {
+    return new Float32Array(raw);
+  }
+  if (ArrayBuffer.isView(raw)) {
+    return new Float32Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 4));
+  }
+  return null;
+}
+
+/**
+ * Computes 1-click board suggestions for recent active unboarded saves in the
+ * user's All feed by comparing their embeddings against existing boarded items.
+ */
+export async function suggestBoardsForUnboarded(
+  userId: string,
+  limit = 40,
+): Promise<Record<string, BoardSuggestion>> {
+  const db = getDb();
+
+  const boardedRes = await db.execute({
+    sql: `SELECT b.id AS board_id, b.name, b.emoji, i.embedding
+          FROM board_items bi
+          JOIN boards b ON b.id = bi.board_id
+          JOIN board_members m ON m.board_id = b.id AND m.user_id = ?
+          JOIN items i ON i.id = bi.item_id
+          WHERE i.embedding IS NOT NULL AND i.deleted_at IS NULL`,
+    args: [userId],
+  });
+
+  if (boardedRes.rows.length === 0) return {};
+
+  interface BoardVectors {
+    id: string;
+    name: string;
+    emoji: string | null;
+    vectors: Float32Array[];
+  }
+
+  const boards = new Map<string, BoardVectors>();
+  for (const r of boardedRes.rows) {
+    const vec = blobToFloat32(r.embedding);
+    if (!vec || vec.length === 0) continue;
+    const boardId = String(r.board_id);
+    let entry = boards.get(boardId);
+    if (!entry) {
+      entry = {
+        id: boardId,
+        name: String(r.name),
+        emoji: (r.emoji as string | null) ?? null,
+        vectors: [],
+      };
+      boards.set(boardId, entry);
+    }
+    entry.vectors.push(vec);
+  }
+
+  if (boards.size === 0) return {};
+
+  const unboardedRes = await db.execute({
+    sql: `SELECT id, embedding FROM items
+          WHERE user_id = ? AND embedding IS NOT NULL AND deleted_at IS NULL AND done_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM board_items bi WHERE bi.item_id = items.id)
+          ORDER BY saved_at DESC
+          LIMIT ?`,
+    args: [userId, limit],
+  });
+
+  const suggestions: Record<string, BoardSuggestion> = {};
+  for (const r of unboardedRes.rows) {
+    const vec = blobToFloat32(r.embedding);
+    if (!vec || vec.length === 0) continue;
+
+    let best: BoardSuggestion | null = null;
+    for (const board of boards.values()) {
+      for (const bVec of board.vectors) {
+        const dist = cosineDistance(vec, bVec);
+        if (dist <= SUGGEST_MAX_DISTANCE && (!best || dist < best.distance)) {
+          best = { id: board.id, name: board.name, emoji: board.emoji, distance: dist };
+        }
+      }
+    }
+
+    if (best) {
+      suggestions[String(r.id)] = best;
+    }
+  }
+
+  return suggestions;
+}
