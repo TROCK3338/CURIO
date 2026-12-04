@@ -36,9 +36,9 @@ export default {
 
     if (path === '/' && request.method === 'GET') {
       response = jsonResponse({ name: 'curio-mcp', status: 'ok', mcpEndpoint: `${origin}/mcp` });
-    } else if (path === '/.well-known/oauth-protected-resource') {
+    } else if (path.startsWith('/.well-known/oauth-protected-resource')) {
       response = oauthProtectedResourceMetadata(origin);
-    } else if (path === '/.well-known/oauth-authorization-server') {
+    } else if (path.startsWith('/.well-known/oauth-authorization-server')) {
       response = oauthAuthorizationServerMetadata(origin);
     } else if (path === '/register' && request.method === 'POST') {
       response = await handleRegister(request, env);
