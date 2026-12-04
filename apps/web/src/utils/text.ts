@@ -63,18 +63,146 @@ function capitalize(word: string): string {
   return word ? word.charAt(0).toUpperCase() + word.slice(1) : word;
 }
 
+/**
+ * Extracts a crisp 1-line headline from raw/noisy social captions (already-saved items too).
+ * Stops before numbered lists (1️⃣, 1.), SEO pipe dumps, hashtag walls, or "Comment X" CTAs.
+ */
+function polishHeadline(text: string): string {
+  let h = text.replace(/\s+/g, ' ').trim();
+  // Cut before keycap lists (1️⃣), inline numbered lists (1. ), SEO pipe walls, or hashtag walls
+  const cutMarkers = [
+    h.search(/\s*[0-9]\uFE0F?\u20E3/),
+    h.search(/\s+🔟/),
+    h.search(/\s+\d+\.\s+\S/),
+    h.search(/\s+\|\s+[^|]+\s+\|/),
+    h.search(/(?:\s+#\w+){2,}/),
+    h.search(/\s+(?:comment|follow|save this)\s+["'“]/i),
+  ].filter(i => i > 12);
+
+  if (cutMarkers.length > 0) {
+    h = h.slice(0, Math.min(...cutMarkers)).trim();
+  }
+
+  // Strip trailing decorative separators/punctuation
+  h = h.replace(/[\s\-–—:|.…]+$/, '').trim();
+
+  if (h.length <= 90) return h;
+  const cut = h.slice(0, 88).replace(/\s+\S*$/, '');
+  return `${cut || h.slice(0, 88)}…`;
+}
+
 export function displayTitle(item: ItemLike): string {
   const raw = decodeEntities(item.title).trim();
   // 'Aditya Gond on Instagram: "Things to run on oracle free vps"'  ->  the caption part
   const withoutPrefix = raw.replace(/^.+?\s+on\s+Instagram:?\s*/i, '');
   const title = cleanCaption(withoutPrefix);
-  if (title) return title;
+  if (title) {
+    const looksLikeCaptionDump =
+      title.length > 90 ||
+      /[0-9]\uFE0F?\u20E3|🔟/.test(title) ||
+      /\s\|\s+[^|]+\s+\|/.test(title) ||
+      /(?:\s+#\w+){2,}/.test(title);
+    return looksLikeCaptionDump ? polishHeadline(title) : title;
+  }
 
   const fromNote = cleanCaption(item.userNote);
-  if (fromNote) return fromNote;
+  if (fromNote) return polishHeadline(fromNote);
 
   if (item.platform === 'instagram') return 'Instagram Reel';
   return `${capitalize(item.platform || 'Saved')} link`;
+}
+
+export interface StructuredCaption {
+  intro?: string;
+  items: Array<{ num: string; text: string }>;
+  body?: string;
+  footer?: string;
+  /** True when the raw caption came from `item.userNote` so ItemPage avoids showing it twice. */
+  fromUserNote: boolean;
+}
+
+/** Strips trailing Instagram SEO keyword pipes, hashtag clouds, and DM/save boilerplate. */
+function stripCaptionSpam(raw: string): { clean: string; cta?: string } {
+  let text = raw.replace(/\r\n/g, '\n').replace(/\s+/g, ' ').trim();
+
+  // Drop SEO pipe dumps like "... free github repos | best github repos 2026 | ..."
+  const pipeMatch = text.match(/(?:\.\s*\.\s*\.|…)?\s*[^.!?|]{2,40}\s\|\s[^|]{2,40}\s\|/);
+  if (pipeMatch && pipeMatch.index !== undefined && pipeMatch.index > 20) {
+    text = text.slice(0, pipeMatch.index).trim();
+  }
+
+  // Drop hashtag walls (#tag #tag ...) and any trailing lowercase tag cloud after them
+  const hashWall = text.match(/(?:\s+#[a-z0-9_]+){2,}/i);
+  if (hashWall && hashWall.index !== undefined && hashWall.index > 20) {
+    text = text.slice(0, hashWall.index).trim();
+  }
+
+  // Drop "Save this so you don't lose it..." boilerplate
+  text = text.replace(/\s*(?:📌\s*)?Save this so you don['’]t lose it[\s\S]*$/i, '').trim();
+
+  // Pull out "Comment 'X' and I'll DM..." / "Follow first..." CTA cleanly
+  let cta: string | undefined;
+  const ctaMatch = text.match(/(?:💬\s*)?(Comment\s+["'“][^"'”]+["'”][^.!?\n]*(?:[.!?]|(?=\s*⚠️|\s*Follow|$)))/i);
+  if (ctaMatch && ctaMatch.index !== undefined && ctaMatch.index > 20) {
+    cta = ctaMatch[1].replace(/[⚠️📌💬]+/g, '').trim();
+    text = text.slice(0, ctaMatch.index).trim();
+  }
+
+  return { clean: text.replace(/[\s.…]+$/, '').trim(), cta };
+}
+
+/**
+ * Turns messy multi-item social captions into a structured list or clean paragraphs,
+ * stripping SEO spam and avoiding duplication with the headline.
+ */
+export function extractStructuredCaption(item: ItemLike): StructuredCaption | null {
+  const titleRaw = cleanCaption(decodeEntities(item.title).replace(/^.+?\s+on\s+Instagram:?\s*/i, ''));
+  const noteRaw = cleanCaption(item.userNote);
+
+  const useTitle = titleRaw.length > 95 || /[0-9]\uFE0F?\u20E3|🔟/.test(titleRaw);
+  const source = useTitle ? titleRaw : noteRaw;
+  const fromUserNote = !useTitle && Boolean(noteRaw);
+
+  if (!source || source.length < 40) return null;
+
+  const { clean, cta } = stripCaptionSpam(source);
+  if (!clean) return null;
+
+  // Match keycap emoji numbers (1️⃣..9️⃣, 🔟)
+  const keycapRe = /(?:([0-9])\uFE0F?\u20E3|(🔟))/g;
+  const matches = [...clean.matchAll(keycapRe)];
+
+  if (matches.length >= 2) {
+    const intro = clean.slice(0, matches[0].index).trim();
+    const items = matches.map((m, idx) => {
+      const start = (m.index ?? 0) + m[0].length;
+      const end = idx + 1 < matches.length ? matches[idx + 1].index : clean.length;
+      const num = m[1] || '10';
+      const itemText = clean.slice(start, end).replace(/^[\s:–—-]+/, '').trim();
+      return { num, text: itemText };
+    }).filter(x => x.text.length > 0);
+
+    if (items.length >= 2) {
+      const headline = displayTitle(item);
+      return {
+        ...(intro && intro !== headline ? { intro } : {}),
+        items,
+        ...(cta ? { footer: cta } : {}),
+        fromUserNote,
+      };
+    }
+  }
+
+  // If no numbered list, only return body if it adds substantial detail beyond the headline
+  const headline = displayTitle(item);
+  if (clean.length <= headline.length + 25) return null;
+
+  return {
+    items: [],
+    body: clean,
+    ...(cta ? { footer: cta } : {}),
+    fromUserNote,
+  };
 }
 
 export function displayAuthor(item: ItemLike): string {

@@ -34,7 +34,7 @@ import { SaveRow, SaveRowSkeleton, shareItem, timeAgo } from '../components/Save
 import { useErrorToast, useSuccessToast } from '../components/ui/Toast';
 import { COLLECTIONS, calendarUrl, isCollectionType, mapsUrl } from '../utils/collections';
 import { hostnameOf, platformMeta } from '../utils/platform';
-import { cleanCaption, cleanEntities, cleanSummary, decodeEntities, displayAuthor, displayTitle, hasExtendedSummary, oneLineSummary, topicTags } from '../utils/text';
+import { cleanCaption, cleanEntities, cleanSummary, decodeEntities, displayAuthor, displayTitle, extractStructuredCaption, hasExtendedSummary, oneLineSummary, topicTags, type StructuredCaption } from '../utils/text';
 import { cn } from '../utils/cn';
 import { format } from 'date-fns';
 
@@ -107,7 +107,8 @@ export function ItemPage() {
   const author = displayAuthor(item);
   const entities = cleanEntities(item.entities);
   const tags = topicTags(item.tags);
-  const note = cleanCaption(item.userNote);
+  const structured = extractStructuredCaption(item);
+  const note = structured?.fromUserNote ? '' : cleanCaption(item.userNote);
   const fullSummary = cleanSummary(item.summary);
   const shortSummary = oneLineSummary(item.summary);
   const canExpandSummary = hasExtendedSummary(item.summary);
@@ -185,7 +186,7 @@ export function ItemPage() {
             <span className="font-medium text-foreground/90">{author}</span>
             <span>· saved {timeAgo(item.savedAt)}</span>
           </div>
-          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-balance">{title}</h1>
+          <h1 className="text-[22px] sm:text-[26px] font-bold leading-snug tracking-tight text-balance">{title}</h1>
           <StatusBanner item={item} busy={reprocessMutation.isPending} onRetry={reprocess} />
           {item.deletedAt && (
             <div className="flex items-center gap-2 rounded-2xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm">
@@ -281,6 +282,8 @@ export function ItemPage() {
           <EntityDetail key={type} type={type} data={data as Record<string, any>} />
         ))}
 
+        {structured && <StructuredPostCard structured={structured} />}
+
         <section className="rounded-[22px] border bg-card p-4">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="text-[13px] font-semibold text-muted-foreground">Your note</h2>
@@ -352,6 +355,63 @@ export function ItemPage() {
 
       {!item.deletedAt && <AskItemOrb item={item} />}
     </article>
+  );
+}
+
+function StructuredPostCard({ structured }: { structured: StructuredCaption }) {
+  const [expanded, setExpanded] = useState(false);
+  const hasManyItems = structured.items.length > 5;
+  const visibleItems = hasManyItems && !expanded ? structured.items.slice(0, 5) : structured.items;
+  const longBody = Boolean(structured.body && structured.body.length > 240);
+
+  return (
+    <section className="rounded-[22px] border bg-card p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-[13px] font-semibold text-muted-foreground">From this post</h2>
+        {(hasManyItems || longBody) && (
+          <button
+            type="button"
+            onClick={() => setExpanded(e => !e)}
+            className="text-[12.5px] font-medium text-primary hover:underline"
+          >
+            {expanded
+              ? 'Show less'
+              : hasManyItems
+                ? `Show all ${structured.items.length}`
+                : 'Show more'}
+          </button>
+        )}
+      </div>
+
+      {structured.intro && (
+        <p className="text-[14px] leading-relaxed text-foreground/85">{structured.intro}</p>
+      )}
+
+      {visibleItems.length > 0 && (
+        <ol className="space-y-2">
+          {visibleItems.map((entry, idx) => (
+            <li key={`${entry.num}-${idx}`} className="flex items-start gap-2.5 text-[14px] leading-relaxed">
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[11px] font-bold text-primary">
+                {entry.num}
+              </span>
+              <span className="min-w-0 flex-1 text-foreground/90">{entry.text}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {structured.body && (
+        <p className="whitespace-pre-wrap text-[14.5px] leading-relaxed text-foreground/85">
+          {longBody && !expanded ? `${structured.body.slice(0, 240).trim()}…` : structured.body}
+        </p>
+      )}
+
+      {structured.footer && (
+        <p className="border-t border-border/50 pt-2 text-xs text-muted-foreground">
+          {structured.footer}
+        </p>
+      )}
+    </section>
   );
 }
 

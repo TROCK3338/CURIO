@@ -8,6 +8,9 @@ export const PROMPTS = {
 You process content from social media (Instagram, TikTok, X, YouTube, etc.) and the web.
 Be concise, accurate, and helpful. Never hallucinate. If unsure, say so.`,
 
+  TITLE: `Write a crisp, polished 4–10 word editorial headline describing what this post is actually about.
+No emojis, no hashtags, no "Comment X for links", no "User on Instagram:". For GitHub repos, keep "owner/repo".`,
+
   SUMMARIZE: `Start with ONE crisp sentence (under 120 characters) stating what this post or video holds—no filler like "This video is about".
 Follow with 1-2 short sentences of actionable details or key takeaways.
 Be specific, not generic. No fluff.`,
@@ -37,11 +40,12 @@ Only include entity keys that are clearly present. If none, use {}.`,
 ${context}
 
 TASKS:
-1. SUMMARY: ${PROMPTS.SUMMARIZE}
-2. TAGS: ${PROMPTS.TAG}
-3. ENTITIES: ${PROMPTS.ENTITIES}
+1. TITLE: ${PROMPTS.TITLE}
+2. SUMMARY: ${PROMPTS.SUMMARIZE}
+3. TAGS: ${PROMPTS.TAG}
+4. ENTITIES: ${PROMPTS.ENTITIES}
 
-Return ONLY a JSON object with exactly these keys: "summary" (string), "tags" (array of strings), "entities" (object). No explanation, no markdown.`,
+Return ONLY a JSON object with exactly these keys: "title" (string), "summary" (string), "tags" (array of strings), "entities" (object). No explanation, no markdown.`,
 
   CHAT: (context: string) => `You are CURIO, answering questions using ONLY the user's saved content below.
 Each saved item is numbered like [1], [2].

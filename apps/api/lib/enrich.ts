@@ -129,11 +129,23 @@ export async function enrichItem(input: EnrichInput): Promise<SavedItem & { enri
   }
   const tags = [...new Set([...processed.tags, platform, ...(enriched.tags || [])])];
 
+  // Replace noisy/long social captions used as <title> with the AI-polished headline,
+  // while preserving the raw caption in userNote so RAG & structured display keep all details.
+  const usePolishedTitle =
+    platform !== 'github' &&
+    Boolean(processed.title) &&
+    (!bestTitle || bestTitle.length > 80 || /\bon\s+instagram\b|[#|]/i.test(bestTitle));
+  const finalTitle = usePolishedTitle ? processed.title! : bestTitle;
+  const rawCaption = (enriched.description && enriched.description.length > (bestTitle?.length ?? 0))
+    ? enriched.description
+    : bestTitle;
+  const finalUserNote = userProvidedNote || (usePolishedTitle && rawCaption ? rawCaption : '') || null;
+
   let embedding: Float32Array | null = null;
   try {
     embedding = await generateEmbedding(
       buildEmbeddingText(
-        { title: bestTitle, userNote: userProvidedNote || null, summary: processed.summary, tags, entities },
+        { title: finalTitle, userNote: finalUserNote, summary: processed.summary, tags, entities },
         enriched.description ?? '',
       ),
     );
@@ -150,8 +162,8 @@ export async function enrichItem(input: EnrichInput): Promise<SavedItem & { enri
     userId: input.userId,
     url,
     platform,
-    title: bestTitle,
-    userNote: userProvidedNote || null,
+    title: finalTitle,
+    userNote: finalUserNote,
     summary: processed.summary,
     tags,
     entities,

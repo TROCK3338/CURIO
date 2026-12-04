@@ -133,6 +133,7 @@ export async function generateEmbedding(text: string): Promise<Float32Array> {
 }
 
 export interface ProcessedItem {
+  title?: string;
   summary: string;
   tags: string[];
   entities: ExtractedEntities;
@@ -173,7 +174,11 @@ export async function processItem(
         ? (parsed.entities as ExtractedEntities)
         : {};
 
+    const rawTitle = typeof parsed.title === 'string' ? parsed.title.replace(/\s+/g, ' ').trim() : '';
+    const cleanTitle = rawTitle && rawTitle.length <= 120 ? rawTitle : undefined;
+
     return {
+      ...(cleanTitle ? { title: cleanTitle } : {}),
       summary: typeof parsed.summary === 'string' ? parsed.summary.trim() : '',
       tags: cleanTags(parsed.tags),
       entities,
