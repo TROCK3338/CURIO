@@ -5,7 +5,7 @@ import { cn } from '../utils/cn';
 
 const MCP_URL =
   (import.meta.env.VITE_MCP_URL as string | undefined) ||
-  'https://curio-mcp.trock3338.workers.dev/mcp';
+  'https://curio-mcp.finanzas-app-26.workers.dev/mcp';
 
 type ClientTab = 'claude' | 'chatgpt' | 'gemini' | 'ide';
 
