@@ -30,10 +30,8 @@ export function McpConnectSheet({ open, onClose }: { open: boolean; onClose: () 
     {
       mcpServers: {
         curio: {
-          url: MCP_URL,
-          headers: {
-            Authorization: 'Bearer YOUR_CURIO_SAVE_KEY',
-          },
+          command: 'npx',
+          args: ['-y', 'mcp-remote', MCP_URL],
         },
       },
     },
@@ -113,7 +111,7 @@ export function McpConnectSheet({ open, onClose }: { open: boolean; onClose: () 
         {tab === 'ide' && (
           <div className="space-y-2.5">
             <p className="text-xs text-muted-foreground">
-              Add this to <code>mcp.json</code> (use any key from <strong>iPhone quick save</strong> in Settings, or use OAuth):
+              Add this to <code>mcp.json</code> or <code>mcp_config.json</code> — no API key needed, it opens CURIO in your browser to authorize:
             </p>
             <div className="rounded-2xl border bg-elevated p-3">
               <div className="mb-1.5 flex justify-end">
