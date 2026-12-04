@@ -34,22 +34,32 @@ export default {
 
     let response: Response;
 
-    if (path === '/' && request.method === 'GET') {
-      response = jsonResponse({ name: 'curio-mcp', status: 'ok', mcpEndpoint: `${origin}/mcp` });
-    } else if (path.startsWith('/.well-known/oauth-protected-resource')) {
-      response = oauthProtectedResourceMetadata(origin);
-    } else if (path.startsWith('/.well-known/oauth-authorization-server')) {
-      response = oauthAuthorizationServerMetadata(origin);
-    } else if (path === '/register' && request.method === 'POST') {
-      response = await handleRegister(request, env);
-    } else if (path === '/authorize' && request.method === 'GET') {
-      response = await handleAuthorize(request, env);
-    } else if (path === '/token' && request.method === 'POST') {
-      response = await handleToken(request, env);
-    } else if (path === '/mcp') {
-      response = await handleMcpRequest(request, env, origin);
-    } else {
-      response = jsonResponse({ error: 'Not found' }, 404);
+    try {
+      if (path === '/' && request.method === 'GET') {
+        response = jsonResponse({ name: 'curio-mcp', status: 'ok', mcpEndpoint: `${origin}/mcp` });
+      } else if (path.startsWith('/.well-known/oauth-protected-resource')) {
+        response = oauthProtectedResourceMetadata(origin);
+      } else if (path.startsWith('/.well-known/oauth-authorization-server')) {
+        response = oauthAuthorizationServerMetadata(origin);
+      } else if (path === '/register' && request.method === 'POST') {
+        response = await handleRegister(request, env);
+      } else if (path === '/authorize' && request.method === 'GET') {
+        response = await handleAuthorize(request, env);
+      } else if (path === '/token' && request.method === 'POST') {
+        response = await handleToken(request, env);
+      } else if (path === '/mcp') {
+        response = await handleMcpRequest(request, env, origin);
+      } else {
+        response = jsonResponse({ error: 'Not found' }, 404);
+      }
+    } catch (err) {
+      response = jsonResponse(
+        {
+          error: 'server_error',
+          error_description: err instanceof Error ? err.message : 'Internal server error',
+        },
+        500,
+      );
     }
 
     return withCors(response);
