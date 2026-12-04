@@ -1,0 +1,110 @@
+import { authenticateBearer } from './db';
+import type { Env } from './env';
+import { callMcpTool, MCP_TOOLS } from './tools';
+
+const PROTOCOL_VERSION = '2025-03-26';
+
+interface JsonRpcRequest {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: Record<string, unknown>;
+}
+
+function rpcResult(id: string | number | null | undefined, result: unknown): Response {
+  return new Response(JSON.stringify({ jsonrpc: '2.0', id: id ?? null, result }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function rpcError(id: string | number | null | undefined, code: number, message: string, status = 200): Response {
+  return new Response(JSON.stringify({ jsonrpc: '2.0', id: id ?? null, error: { code, message } }), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+export async function handleMcpRequest(request: Request, env: Env, origin: string): Promise<Response> {
+  if (request.method === 'GET') {
+    // Streamable HTTP optional SSE check; return 405 cleanly if no SSE stream is opened
+    return new Response(JSON.stringify({ name: 'curio-mcp', protocolVersion: PROTOCOL_VERSION }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (request.method !== 'POST') {
+    return new Response('Method Not Allowed', { status: 405 });
+  }
+
+  const authHeader = request.headers.get('Authorization') || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+  if (!bearerToken) {
+    return new Response(JSON.stringify({ error: 'unauthorized', error_description: 'Bearer token required' }), {
+      status: 401,
+      headers: {
+        'Content-Type': 'application/json',
+        'WWW-Authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+      },
+    });
+  }
+
+  const userId = await authenticateBearer(bearerToken, env);
+  if (!userId) {
+    return new Response(JSON.stringify({ error: 'invalid_token' }), {
+      status: 401,
+      headers: {
+        'Content-Type': 'application/json',
+        'WWW-Authenticate': `Bearer error="invalid_token", resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+      },
+    });
+  }
+
+  let msg: JsonRpcRequest;
+  try {
+    msg = (await request.json()) as JsonRpcRequest;
+  } catch {
+    return rpcError(null, -32700, 'Parse error', 400);
+  }
+
+  const method = msg.method ?? '';
+
+  if (method === 'notifications/initialized' || method.startsWith('notifications/')) {
+    return new Response(null, { status: 202 });
+  }
+
+  if (method === 'initialize') {
+    return rpcResult(msg.id, {
+      protocolVersion: PROTOCOL_VERSION,
+      capabilities: {
+        tools: { listChanged: false },
+      },
+      serverInfo: {
+        name: 'CURIO',
+        version: '0.1.0',
+      },
+    });
+  }
+
+  if (method === 'ping') {
+    return rpcResult(msg.id, {});
+  }
+
+  if (method === 'tools/list') {
+    return rpcResult(msg.id, { tools: MCP_TOOLS });
+  }
+
+  if (method === 'tools/call') {
+    const toolName = typeof msg.params?.name === 'string' ? msg.params.name : '';
+    const toolArgs =
+      msg.params?.arguments && typeof msg.params.arguments === 'object'
+        ? (msg.params.arguments as Record<string, unknown>)
+        : {};
+    const result = await callMcpTool(toolName, toolArgs, userId, bearerToken, env);
+    return rpcResult(msg.id, result);
+  }
+
+  return rpcError(msg.id, -32601, `Method not found: ${method}`);
+}

@@ -116,6 +116,33 @@ const SCHEMA_STATEMENTS: string[] = [
     representative_items TEXT NOT NULL DEFAULT '[]',
     generated_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id TEXT PRIMARY KEY,
+    client_name TEXT NOT NULL,
+    redirect_uris TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS oauth_codes (
+    code_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    code_challenge TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'curio:read curio:write',
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS oauth_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    client_name TEXT NOT NULL,
+    token_hash TEXT UNIQUE NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'curio:read curio:write',
+    created_at TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at TEXT
+  )`,
 ];
 
 async function ensureUserIdColumn(table: 'items' | 'clusters' | 'settings'): Promise<void> {

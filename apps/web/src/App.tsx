@@ -13,6 +13,7 @@ import { CollectionPage, CollectionsPage } from './pages/CollectionsPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { DeletedPage } from './pages/DeletedPage';
 import { BoardPage } from './pages/BoardPage';
+import { OAuthAuthorizePage } from './pages/OAuthAuthorizePage';
 import { setAuthTokenGetter } from './services/api';
 import { hasOnboarded } from './utils/install';
 
@@ -62,6 +63,7 @@ function SignedInRoutes() {
       <Route path="welcome" element={<OnboardingPage />} />
       {/* Web Share Target + iOS Shortcut entry point */}
       <Route path="share-target" element={<ShareTargetPage />} />
+      <Route path="oauth/authorize" element={<OAuthAuthorizePage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

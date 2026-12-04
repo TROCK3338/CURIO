@@ -11,6 +11,7 @@ import {
   LogOut,
   Monitor,
   Moon,
+  Plug,
   RefreshCw,
   Share2,
   Smartphone,
@@ -27,6 +28,7 @@ import { clearAllItems } from '../services/indexeddb';
 import { triggerManualSync } from '../services/sync';
 import { Sheet } from '../components/Sheet';
 import { ImportSheet } from '../components/ImportSheet';
+import { McpConnectSheet } from '../components/McpConnectSheet';
 import { QuickSaveSetup } from '../components/QuickSaveSetup';
 import { Switch } from '../components/ui/Switch';
 import { useErrorToast, useSuccessToast } from '../components/ui/Toast';
@@ -83,6 +85,7 @@ export function SettingsPage() {
   const [syncing, setSyncing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [quickSaveOpen, setQuickSaveOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
 
   const installed =
@@ -183,6 +186,7 @@ export function SettingsPage() {
 
       <Group title="Saving" footer="CURIO appears in your share sheet once it's installed on your phone.">
         <Row icon={Zap} label="iPhone quick save" hint="Share to CURIO without leaving the app you’re in" onClick={() => setQuickSaveOpen(true)} />
+        <Row icon={Plug} label="Connect AI apps (MCP)" hint="Use CURIO inside Claude, ChatGPT, Gemini, or Cursor" onClick={() => setMcpOpen(true)} />
         <Row icon={Share2} label="Set up sharing from other apps" hint="Instagram, YouTube, Safari, Android share sheet" to="/welcome?step=share" />
         <Row
           icon={Smartphone}
@@ -223,6 +227,7 @@ export function SettingsPage() {
       </p>
 
       <ImportSheet open={importOpen} onClose={() => setImportOpen(false)} />
+      <McpConnectSheet open={mcpOpen} onClose={() => setMcpOpen(false)} />
 
       <Sheet open={quickSaveOpen} onClose={() => setQuickSaveOpen(false)} title="iPhone quick save">
         <QuickSaveSetup />

@@ -259,6 +259,23 @@ export async function revokeSaveKey(id: string): Promise<void> {
   await fetchJson<{ success: boolean }>(`/keys?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
+export async function getOAuthClient(clientId: string): Promise<{ client_id: string; client_name: string }> {
+  return fetchJson(`/keys?action=oauth-client&client_id=${encodeURIComponent(clientId)}`);
+}
+
+export async function approveOAuthClient(params: {
+  client_id: string;
+  redirect_uri: string;
+  code_challenge: string;
+  scope?: string;
+  state?: string;
+}): Promise<{ redirectUrl: string }> {
+  return fetchJson('/keys?action=oauth-approve', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
 /* ============================================
    Boards
    ============================================ */

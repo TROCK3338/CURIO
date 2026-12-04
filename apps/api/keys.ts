@@ -8,12 +8,20 @@
  */
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { requireAuth, setCorsHeaders } from './lib/auth.js';
-import { initializeSchema } from './lib/db.js';
-import { createSaveKey, listSaveKeys, revokeSaveKey } from './lib/apiKeys.js';
+import { getDb, initializeSchema } from './lib/db.js';
+import { createSaveKey, hashKey, listSaveKeys, revokeSaveKey } from './lib/apiKeys.js';
 
 const CreateSchema = z.object({ label: z.string().trim().max(60).optional() });
+const OAuthApproveSchema = z.object({
+  client_id: z.string().min(1).max(200),
+  redirect_uri: z.string().url(),
+  code_challenge: z.string().min(43).max(128),
+  scope: z.string().max(200).optional(),
+  state: z.string().max(500).optional(),
+});
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   setCorsHeaders(req, res, 'GET, POST, DELETE, OPTIONS');
@@ -31,8 +39,56 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     await initializeSchema();
 
+    const action = Array.isArray(req.query.action) ? req.query.action[0] : req.query.action;
+
+    if (req.method === 'GET' && action === 'oauth-client') {
+      const clientId = Array.isArray(req.query.client_id) ? req.query.client_id[0] : req.query.client_id;
+      if (!clientId) return res.status(400).json({ error: 'Missing client_id' });
+      const row = await getDb().execute({
+        sql: `SELECT client_id, client_name FROM oauth_clients WHERE client_id = ?`,
+        args: [clientId],
+      });
+      if (row.rows.length === 0) return res.status(404).json({ error: 'Unknown OAuth client' });
+      return res.status(200).json({
+        client_id: String(row.rows[0].client_id),
+        client_name: String(row.rows[0].client_name),
+      });
+    }
+
     if (req.method === 'GET') {
       return res.status(200).json({ keys: await listSaveKeys(userId) });
+    }
+
+    if (req.method === 'POST' && action === 'oauth-approve') {
+      const parsed = OAuthApproveSchema.safeParse(req.body ?? {});
+      if (!parsed.success) return res.status(400).json({ error: 'Invalid OAuth request' });
+      const { client_id, redirect_uri, code_challenge, scope, state } = parsed.data;
+
+      const db = getDb();
+      const clientRow = await db.execute({
+        sql: `SELECT redirect_uris FROM oauth_clients WHERE client_id = ?`,
+        args: [client_id],
+      });
+      if (clientRow.rows.length === 0) {
+        return res.status(400).json({ error: 'Unknown OAuth client' });
+      }
+      const allowedUris = JSON.parse(String(clientRow.rows[0].redirect_uris || '[]')) as string[];
+      if (!allowedUris.includes(redirect_uri)) {
+        return res.status(400).json({ error: 'redirect_uri does not match registered client' });
+      }
+
+      const code = randomBytes(32).toString('base64url');
+      const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
+      await db.execute({
+        sql: `INSERT INTO oauth_codes (code_hash, user_id, client_id, redirect_uri, code_challenge, scope, expires_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        args: [hashKey(code), userId, client_id, redirect_uri, code_challenge, scope || 'curio:read curio:write', expiresAt],
+      });
+
+      const target = new URL(redirect_uri);
+      target.searchParams.set('code', code);
+      if (state) target.searchParams.set('state', state);
+      return res.status(200).json({ redirectUrl: target.toString() });
     }
 
     if (req.method === 'POST') {

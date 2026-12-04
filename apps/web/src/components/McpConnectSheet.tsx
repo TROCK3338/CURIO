@@ -1,0 +1,137 @@
+import { useState } from 'react';
+import { Check, Copy, Sparkles } from 'lucide-react';
+import { Sheet } from './Sheet';
+import { cn } from '../utils/cn';
+
+const MCP_URL =
+  (import.meta.env.VITE_MCP_URL as string | undefined) ||
+  'https://curio-mcp.trock3338.workers.dev/mcp';
+
+type ClientTab = 'claude' | 'chatgpt' | 'gemini' | 'ide';
+
+export function McpConnectSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [tab, setTab] = useState<ClientTab>('claude');
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedJson, setCopiedJson] = useState(false);
+
+  const copy = (text: string, which: 'url' | 'json') => {
+    void navigator.clipboard?.writeText(text).then(() => {
+      if (which === 'url') {
+        setCopiedUrl(true);
+        window.setTimeout(() => setCopiedUrl(false), 1500);
+      } else {
+        setCopiedJson(true);
+        window.setTimeout(() => setCopiedJson(false), 1500);
+      }
+    }, () => {});
+  };
+
+  const ideSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        curio: {
+          url: MCP_URL,
+          headers: {
+            Authorization: 'Bearer YOUR_CURIO_SAVE_KEY',
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  return (
+    <Sheet open={open} onClose={onClose} title="Connect AI Apps (MCP)">
+      <div className="space-y-4">
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          Let Claude, ChatGPT, Gemini, or Cursor search your CURIO saves, read your boards, and save new links for you.
+        </p>
+
+        {/* Server URL */}
+        <div className="rounded-2xl border bg-elevated p-3">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-primary">
+              <Sparkles className="h-3.5 w-3.5" /> CURIO MCP URL
+            </span>
+            <button
+              type="button"
+              onClick={() => copy(MCP_URL, 'url')}
+              className="inline-flex items-center gap-1 rounded-full bg-card px-2.5 py-0.5 text-[11px] font-semibold hover:bg-accent"
+            >
+              {copiedUrl ? <><Check className="h-3 w-3 text-success" /> Copied</> : <><Copy className="h-3 w-3" /> Copy</>}
+            </button>
+          </div>
+          <code className="block break-all font-mono text-xs text-foreground">{MCP_URL}</code>
+        </div>
+
+        {/* Client selector */}
+        <div className="grid grid-cols-4 gap-1 rounded-2xl bg-elevated p-1 text-xs font-semibold">
+          {([
+            ['claude', 'Claude'],
+            ['chatgpt', 'ChatGPT'],
+            ['gemini', 'Gemini'],
+            ['ide', 'Cursor / IDE'],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={cn(
+                'rounded-xl py-2 transition-colors',
+                tab === key ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'claude' && (
+          <ol className="list-decimal space-y-2 pl-5 text-sm text-foreground/90">
+            <li>Open Claude → <strong>Settings / Customize → Connectors</strong>.</li>
+            <li>Click <strong>Add custom connector</strong> and paste the CURIO MCP URL above.</li>
+            <li>Sign in with your CURIO account and click <strong>Allow</strong>.</li>
+          </ol>
+        )}
+
+        {tab === 'chatgpt' && (
+          <ol className="list-decimal space-y-2 pl-5 text-sm text-foreground/90">
+            <li>Open ChatGPT → <strong>Settings → Advanced → Developer Mode (ON)</strong>.</li>
+            <li>Go to <strong>Apps / Connectors → Add custom MCP server</strong>.</li>
+            <li>Paste the CURIO MCP URL above, choose <strong>OAuth</strong>, and click <strong>Allow</strong>.</li>
+          </ol>
+        )}
+
+        {tab === 'gemini' && (
+          <ol className="list-decimal space-y-2 pl-5 text-sm text-foreground/90">
+            <li>In Gemini web/app → <strong>Connected Apps → Add Custom MCP</strong> (or <code>~/.gemini/settings.json</code> in Gemini CLI).</li>
+            <li>Paste the CURIO MCP URL above and authorize your account.</li>
+          </ol>
+        )}
+
+        {tab === 'ide' && (
+          <div className="space-y-2.5">
+            <p className="text-xs text-muted-foreground">
+              Add this to <code>mcp.json</code> (use any key from <strong>iPhone quick save</strong> in Settings, or use OAuth):
+            </p>
+            <div className="rounded-2xl border bg-elevated p-3">
+              <div className="mb-1.5 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => copy(ideSnippet, 'json')}
+                  className="inline-flex items-center gap-1 rounded-full bg-card px-2.5 py-0.5 text-[11px] font-semibold hover:bg-accent"
+                >
+                  {copiedJson ? <><Check className="h-3 w-3 text-success" /> Copied</> : <><Copy className="h-3 w-3" /> Copy JSON</>}
+                </button>
+              </div>
+              <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed text-foreground">
+                {ideSnippet}
+              </pre>
+            </div>
+          </div>
+        )}
+      </div>
+    </Sheet>
+  );
+}

@@ -11,6 +11,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { getDb } from './db.js';
 
 export const SAVE_KEY_PREFIX = 'curio_sk_';
+export const MCP_TOKEN_PREFIX = 'curio_mcp_';
 const MAX_ACTIVE_KEYS = 10;
 
 export interface SaveKeySummary {
@@ -27,6 +28,10 @@ export function hashKey(key: string): string {
 
 export function looksLikeSaveKey(token: string): boolean {
   return token.startsWith(SAVE_KEY_PREFIX) && token.length > SAVE_KEY_PREFIX.length + 20;
+}
+
+export function looksLikeMcpToken(token: string): boolean {
+  return token.startsWith(MCP_TOKEN_PREFIX) && token.length > MCP_TOKEN_PREFIX.length + 20;
 }
 
 export async function createSaveKey(userId: string, label: string): Promise<{ key: string; summary: SaveKeySummary }> {
@@ -93,6 +98,25 @@ export async function verifySaveKey(key: string): Promise<string | null> {
   // Best effort; never block a save on this
   db.execute({
     sql: `UPDATE api_keys SET last_used_at = ? WHERE id = ?`,
+    args: [new Date().toISOString(), String(row.id)],
+  }).catch(() => {});
+
+  return String(row.user_id);
+}
+
+/** Returns the owner's user id for a valid, unrevoked OAuth MCP token, or null. */
+export async function verifyMcpToken(token: string): Promise<string | null> {
+  if (!looksLikeMcpToken(token)) return null;
+  const db = getDb();
+  const result = await db.execute({
+    sql: `SELECT id, user_id FROM oauth_tokens WHERE token_hash = ? AND revoked_at IS NULL`,
+    args: [hashKey(token)],
+  });
+  const row = result.rows[0];
+  if (!row) return null;
+
+  db.execute({
+    sql: `UPDATE oauth_tokens SET last_used_at = ? WHERE id = ?`,
     args: [new Date().toISOString(), String(row.id)],
   }).catch(() => {});
 

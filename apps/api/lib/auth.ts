@@ -5,7 +5,7 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { verifyToken } from '@clerk/backend';
-import { looksLikeSaveKey, verifySaveKey } from './apiKeys.js';
+import { looksLikeMcpToken, looksLikeSaveKey, verifyMcpToken, verifySaveKey } from './apiKeys.js';
 import { initializeSchema } from './db.js';
 
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -67,19 +67,21 @@ export async function requireAuth(
     return null;
   }
 
-  if (looksLikeSaveKey(token)) {
+  if (looksLikeSaveKey(token) || looksLikeMcpToken(token)) {
     if (!options.allowSaveKey) {
-      res.status(403).json({ error: 'Save keys can only be used to save links' });
+      res.status(403).json({ error: 'API keys can only be used to save links' });
       return null;
     }
     try {
       await initializeSchema();
-      const userId = await verifySaveKey(token);
+      const userId = looksLikeMcpToken(token)
+        ? await verifyMcpToken(token)
+        : await verifySaveKey(token);
       if (userId) return userId;
     } catch (error) {
-      console.error('[Auth] Save key check failed:', error);
+      console.error('[Auth] Key check failed:', error);
     }
-    res.status(401).json({ error: 'Invalid or revoked save key' });
+    res.status(401).json({ error: 'Invalid or revoked key' });
     return null;
   }
 
