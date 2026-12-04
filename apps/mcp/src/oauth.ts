@@ -1,4 +1,4 @@
-import { base64UrlSha256, getDb, MCP_TOKEN_PREFIX, randomToken, sha256Hex } from './db';
+import { base64UrlSha256, ensureOAuthTables, getDb, MCP_TOKEN_PREFIX, randomToken, sha256Hex } from './db';
 import type { Env } from './env';
 
 export function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
@@ -37,6 +37,7 @@ export function oauthAuthorizationServerMetadata(origin: string): Response {
 
 /** RFC 7591 Dynamic Client Registration (required by Claude, ChatGPT, Gemini). */
 export async function handleRegister(request: Request, env: Env): Promise<Response> {
+  await ensureOAuthTables(env);
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
@@ -88,6 +89,8 @@ export async function handleAuthorize(request: Request, env: Env): Promise<Respo
     return jsonResponse({ error: 'invalid_request', error_description: 'Only S256 code_challenge_method is supported' }, 400);
   }
 
+  await ensureOAuthTables(env);
+
   const row = await getDb(env).execute({
     sql: `SELECT redirect_uris FROM oauth_clients WHERE client_id = ?`,
     args: [clientId],
@@ -135,6 +138,7 @@ export async function handleToken(request: Request, env: Env): Promise<Response>
     return jsonResponse({ error: 'invalid_request', error_description: 'Missing code or code_verifier' }, 400);
   }
 
+  await ensureOAuthTables(env);
   const db = getDb(env);
   const codeHash = await sha256Hex(code);
   const res = await db.execute({

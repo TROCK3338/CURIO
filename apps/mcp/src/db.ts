@@ -14,6 +14,53 @@ export function getDb(env: Env): Client {
   });
 }
 
+let oauthSchemaReady: Promise<void> | null = null;
+
+/** Ensures OAuth tables exist even before any user hits Vercel's /api/keys. */
+export function ensureOAuthTables(env: Env): Promise<void> {
+  if (!oauthSchemaReady) {
+    oauthSchemaReady = getDb(env)
+      .batch(
+        [
+          `CREATE TABLE IF NOT EXISTS oauth_clients (
+            client_id TEXT PRIMARY KEY,
+            client_name TEXT NOT NULL,
+            redirect_uris TEXT NOT NULL,
+            created_at TEXT NOT NULL
+          )`,
+          `CREATE TABLE IF NOT EXISTS oauth_codes (
+            code_hash TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            client_id TEXT NOT NULL,
+            redirect_uri TEXT NOT NULL,
+            code_challenge TEXT NOT NULL,
+            scope TEXT NOT NULL DEFAULT 'curio:read curio:write',
+            expires_at TEXT NOT NULL,
+            used_at TEXT
+          )`,
+          `CREATE TABLE IF NOT EXISTS oauth_tokens (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            client_id TEXT NOT NULL,
+            client_name TEXT NOT NULL,
+            token_hash TEXT UNIQUE NOT NULL,
+            scope TEXT NOT NULL DEFAULT 'curio:read curio:write',
+            created_at TEXT NOT NULL,
+            last_used_at TEXT,
+            revoked_at TEXT
+          )`,
+        ],
+        'write',
+      )
+      .then(() => undefined)
+      .catch(err => {
+        oauthSchemaReady = null;
+        throw err;
+      });
+  }
+  return oauthSchemaReady;
+}
+
 export async function sha256Hex(input: string): Promise<string> {
   const bytes = new TextEncoder().encode(input);
   const digest = await crypto.subtle.digest('SHA-256', bytes);

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Sparkles } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, Sparkles } from 'lucide-react';
 import { Sheet } from './Sheet';
 import { cn } from '../utils/cn';
 
@@ -12,27 +12,26 @@ type ClientTab = 'claude' | 'chatgpt' | 'gemini' | 'ide';
 export function McpConnectSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [tab, setTab] = useState<ClientTab>('claude');
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
 
-  const copy = (text: string, which: 'url' | 'json') => {
+  const copy = (text: string, which: 'url' | 'prompt' | 'json') => {
     void navigator.clipboard?.writeText(text).then(() => {
-      if (which === 'url') {
-        setCopiedUrl(true);
-        window.setTimeout(() => setCopiedUrl(false), 1500);
-      } else {
-        setCopiedJson(true);
-        window.setTimeout(() => setCopiedJson(false), 1500);
-      }
+      const setter = which === 'url' ? setCopiedUrl : which === 'prompt' ? setCopiedPrompt : setCopiedJson;
+      setter(true);
+      window.setTimeout(() => setter(false), 1500);
     }, () => {});
   };
+
+  const agentPrompt = `Connect to my CURIO MCP server using npx -y mcp-remote ${MCP_URL} so I can sign in via my browser.`;
+
+  const cursorConfig = { command: 'npx', args: ['-y', 'mcp-remote', MCP_URL] };
+  const cursorDeeplink = `cursor://anysphere.cursor-deeplink/mcp/install?name=curio&config=${encodeURIComponent(btoa(JSON.stringify(cursorConfig)))}`;
 
   const ideSnippet = JSON.stringify(
     {
       mcpServers: {
-        curio: {
-          command: 'npx',
-          args: ['-y', 'mcp-remote', MCP_URL],
-        },
+        curio: cursorConfig,
       },
     },
     null,
@@ -109,12 +108,35 @@ export function McpConnectSheet({ open, onClose }: { open: boolean; onClose: () 
         )}
 
         {tab === 'ide' && (
-          <div className="space-y-2.5">
-            <p className="text-xs text-muted-foreground">
-              Add this to <code>mcp.json</code> or <code>mcp_config.json</code> — no API key needed, it opens CURIO in your browser to authorize:
-            </p>
+          <div className="space-y-3">
+            <a
+              href={cursorDeeplink}
+              className="flex h-11 w-full items-center justify-center gap-1.5 rounded-2xl bg-primary text-sm font-semibold text-primary-foreground hover:opacity-95"
+            >
+              1-click Install in Cursor <ArrowUpRight className="h-4 w-4" />
+            </a>
+
             <div className="rounded-2xl border bg-elevated p-3">
-              <div className="mb-1.5 flex justify-end">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Or tell your AI agent (agy / Claude Code)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copy(agentPrompt, 'prompt')}
+                  className="inline-flex items-center gap-1 rounded-full bg-card px-2.5 py-0.5 text-[11px] font-semibold hover:bg-accent"
+                >
+                  {copiedPrompt ? <><Check className="h-3 w-3 text-success" /> Copied</> : <><Copy className="h-3 w-3" /> Copy</>}
+                </button>
+              </div>
+              <p className="text-xs leading-relaxed text-foreground/90">{agentPrompt}</p>
+            </div>
+
+            <div className="rounded-2xl border bg-elevated p-3">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Manual JSON (no API key needed)
+                </span>
                 <button
                   type="button"
                   onClick={() => copy(ideSnippet, 'json')}
