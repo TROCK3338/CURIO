@@ -2,7 +2,15 @@ import { authenticateBearer } from './db';
 import type { Env } from './env';
 import { callMcpTool, MCP_TOOLS } from './tools';
 
-const PROTOCOL_VERSION = '2025-03-26';
+export const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
+export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
+
+export function negotiateProtocolVersion(requested?: unknown): string {
+  if (typeof requested === 'string' && (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested)) {
+    return requested;
+  }
+  return DEFAULT_PROTOCOL_VERSION;
+}
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -27,10 +35,10 @@ function rpcError(id: string | number | null | undefined, code: number, message:
 
 export async function handleMcpRequest(request: Request, env: Env, origin: string): Promise<Response> {
   if (request.method === 'GET') {
-    // Streamable HTTP optional SSE check; return 405 cleanly if no SSE stream is opened
-    return new Response(JSON.stringify({ name: 'curio-mcp', protocolVersion: PROTOCOL_VERSION }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
+    // Streamable HTTP: no SSE stream is offered on GET, so return 405 cleanly
+    return new Response('Method Not Allowed', {
+      status: 405,
+      headers: { Allow: 'POST, OPTIONS' },
     });
   }
 
@@ -76,8 +84,9 @@ export async function handleMcpRequest(request: Request, env: Env, origin: strin
   }
 
   if (method === 'initialize') {
+    const protocolVersion = negotiateProtocolVersion(msg.params?.protocolVersion);
     return rpcResult(msg.id, {
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion,
       capabilities: {
         tools: { listChanged: false },
       },

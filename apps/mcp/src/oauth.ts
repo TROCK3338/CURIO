@@ -1,6 +1,25 @@
 import { base64UrlSha256, ensureOAuthTables, getDb, MCP_TOKEN_PREFIX, randomToken, sha256Hex } from './db';
 import type { Env } from './env';
 
+const ACCESS_TOKEN_TTL_SECONDS = 2592000; // 30 days
+const REFRESH_TOKEN_PREFIX = 'curio_rt_';
+
+let tokenColumnsDone = false;
+
+async function ensureOAuthTokenColumns(env: Env): Promise<void> {
+  if (tokenColumnsDone) return;
+  const db = getDb(env);
+  const info = await db.execute(`PRAGMA table_info(oauth_tokens)`);
+  const cols = new Set(info.rows.map(r => String(r.name)));
+  if (!cols.has('refresh_token_hash')) {
+    await db.execute(`ALTER TABLE oauth_tokens ADD COLUMN refresh_token_hash TEXT`);
+  }
+  if (!cols.has('expires_at')) {
+    await db.execute(`ALTER TABLE oauth_tokens ADD COLUMN expires_at TEXT`);
+  }
+  tokenColumnsDone = true;
+}
+
 export function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -28,7 +47,7 @@ export function oauthAuthorizationServerMetadata(origin: string): Response {
     token_endpoint: `${origin}/token`,
     registration_endpoint: `${origin}/register`,
     response_types_supported: ['code'],
-    grant_types_supported: ['authorization_code'],
+    grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
     scopes_supported: ['curio:read', 'curio:write'],
@@ -67,7 +86,7 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
     client_name: clientName,
     redirect_uris: redirectUris,
     token_endpoint_auth_method: 'none',
-    grant_types: ['authorization_code'],
+    grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'],
   }, 201);
 }
@@ -129,17 +148,63 @@ export async function handleToken(request: Request, env: Env): Promise<Response>
     form.forEach((v, k) => { params[k] = v; });
   }
 
-  if (params.grant_type !== 'authorization_code') {
+  const grantType = params.grant_type;
+  if (grantType !== 'authorization_code' && grantType !== 'refresh_token') {
     return jsonResponse({ error: 'unsupported_grant_type' }, 400);
   }
 
-  const { code, code_verifier: codeVerifier, client_id: clientId, redirect_uri: redirectUri } = params;
-  if (!code || !codeVerifier) {
-    return jsonResponse({ error: 'invalid_request', error_description: 'Missing code or code_verifier' }, 400);
+  await ensureOAuthTables(env);
+  await ensureOAuthTokenColumns(env);
+  const db = getDb(env);
+
+  if (grantType === 'refresh_token') {
+    const { refresh_token: refreshToken, client_id: clientId } = params;
+    if (!refreshToken) {
+      return jsonResponse({ error: 'invalid_request', error_description: 'Missing refresh_token' }, 400);
+    }
+
+    const refreshHash = await sha256Hex(refreshToken);
+    const res = await db.execute({
+      sql: `SELECT id, user_id, client_id, scope FROM oauth_tokens WHERE refresh_token_hash = ? AND revoked_at IS NULL`,
+      args: [refreshHash],
+    });
+    const row = res.rows[0];
+    if (!row) {
+      return jsonResponse({ error: 'invalid_grant', error_description: 'Invalid or revoked refresh token' }, 400);
+    }
+    if (clientId && clientId !== String(row.client_id)) {
+      return jsonResponse({ error: 'invalid_grant', error_description: 'client_id mismatch' }, 400);
+    }
+
+    const newAccessToken = randomToken(MCP_TOKEN_PREFIX, 24);
+    const newRefreshToken = randomToken(REFRESH_TOKEN_PREFIX, 32);
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000).toISOString();
+
+    await db.execute({
+      sql: `UPDATE oauth_tokens
+            SET token_hash = ?, refresh_token_hash = ?, expires_at = ?, last_used_at = ?
+            WHERE id = ? AND revoked_at IS NULL`,
+      args: [await sha256Hex(newAccessToken), await sha256Hex(newRefreshToken), expiresAt, now, String(row.id)],
+    });
+
+    return jsonResponse({
+      access_token: newAccessToken,
+      token_type: 'Bearer',
+      expires_in: ACCESS_TOKEN_TTL_SECONDS,
+      refresh_token: newRefreshToken,
+      scope: String(row.scope || 'curio:read curio:write'),
+    });
   }
 
-  await ensureOAuthTables(env);
-  const db = getDb(env);
+  const { code, code_verifier: codeVerifier, client_id: clientId, redirect_uri: redirectUri } = params;
+  if (!code || !codeVerifier || !clientId || !redirectUri) {
+    return jsonResponse(
+      { error: 'invalid_request', error_description: 'Missing code, code_verifier, client_id, or redirect_uri' },
+      400,
+    );
+  }
+
   const codeHash = await sha256Hex(code);
   const res = await db.execute({
     sql: `SELECT c.user_id, c.client_id, c.redirect_uri, c.code_challenge, c.scope, c.expires_at, c.used_at, cl.client_name
@@ -157,11 +222,11 @@ export async function handleToken(request: Request, env: Env): Promise<Response>
   if (row.used_at || new Date(String(row.expires_at)).getTime() < Date.now()) {
     return jsonResponse({ error: 'invalid_grant', error_description: 'Authorization code expired or already used' }, 400);
   }
-  if (clientId && clientId !== String(row.client_id)) {
-    return jsonResponse({ error: 'invalid_grant' }, 400);
+  if (clientId !== String(row.client_id)) {
+    return jsonResponse({ error: 'invalid_grant', error_description: 'client_id mismatch' }, 400);
   }
-  if (redirectUri && redirectUri !== String(row.redirect_uri)) {
-    return jsonResponse({ error: 'invalid_grant' }, 400);
+  if (redirectUri !== String(row.redirect_uri)) {
+    return jsonResponse({ error: 'invalid_grant', error_description: 'redirect_uri mismatch' }, 400);
   }
 
   const expectedChallenge = await base64UrlSha256(codeVerifier);
@@ -176,27 +241,34 @@ export async function handleToken(request: Request, env: Env): Promise<Response>
   });
 
   const accessToken = randomToken(MCP_TOKEN_PREFIX, 24);
+  const refreshToken = randomToken(REFRESH_TOKEN_PREFIX, 32);
   const tokenHash = await sha256Hex(accessToken);
+  const refreshHash = await sha256Hex(refreshToken);
   const tokenId = crypto.randomUUID();
   const now = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000).toISOString();
 
   await db.execute({
-    sql: `INSERT INTO oauth_tokens (id, user_id, client_id, client_name, token_hash, scope, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO oauth_tokens (id, user_id, client_id, client_name, token_hash, refresh_token_hash, scope, created_at, expires_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       tokenId,
       String(row.user_id),
       String(row.client_id),
       String(row.client_name || 'AI Assistant'),
       tokenHash,
+      refreshHash,
       String(row.scope || 'curio:read curio:write'),
       now,
+      expiresAt,
     ],
   });
 
   return jsonResponse({
     access_token: accessToken,
     token_type: 'Bearer',
+    expires_in: ACCESS_TOKEN_TTL_SECONDS,
+    refresh_token: refreshToken,
     scope: String(row.scope || 'curio:read curio:write'),
   });
 }

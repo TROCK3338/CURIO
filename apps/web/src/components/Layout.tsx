@@ -195,7 +195,7 @@ export function Layout() {
         {/* ---------- Phone tab bar: three floating icon buttons ---------- */}
         <nav
           aria-label="Main"
-          className="fixed inset-x-0 bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.25rem))] z-50 flex justify-center gap-2 lg:hidden"
+          className="pointer-events-none fixed inset-x-0 bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.25rem))] z-50 flex justify-center gap-2 lg:hidden"
         >
           {PHONE_NAV.map(item => {
             const Icon = item.icon;
@@ -208,7 +208,7 @@ export function Layout() {
                 aria-label={item.label}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'pressable glass flex h-[52px] w-[52px] items-center justify-center rounded-[18px] border border-white/10 shadow-[0_8px_28px_rgba(0,0,0,0.4)] transition-colors',
+                  'pointer-events-auto pressable glass flex h-[52px] w-[52px] items-center justify-center rounded-[18px] border border-white/10 shadow-[0_8px_28px_rgba(0,0,0,0.4)] transition-colors',
                   active ? 'text-foreground' : 'text-muted-foreground',
                 )}
               >

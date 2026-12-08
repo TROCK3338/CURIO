@@ -87,7 +87,11 @@ function SignInScreen() {
           Save Reels, videos and links. Find them again by meaning.
         </p>
         <div className="mt-8 w-full [&_.cl-card]:shadow-2xl [&_.cl-rootBox]:mx-auto [&_.cl-rootBox]:w-full">
-          <SignIn routing="hash" />
+          <SignIn
+            routing="hash"
+            forceRedirectUrl={window.location.href}
+            fallbackRedirectUrl={window.location.href}
+          />
         </div>
       </div>
     </div>

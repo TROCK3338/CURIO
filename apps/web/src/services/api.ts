@@ -276,6 +276,25 @@ export async function approveOAuthClient(params: {
   });
 }
 
+export interface ConnectedMcpApp {
+  id: string;
+  clientId: string;
+  clientName: string;
+  scope: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export async function listConnectedMcpApps(): Promise<ConnectedMcpApp[]> {
+  return (await fetchJson<{ tokens: ConnectedMcpApp[] }>('/keys?action=oauth-tokens')).tokens;
+}
+
+export async function revokeConnectedMcpApp(id: string): Promise<void> {
+  await fetchJson<{ success: boolean }>(`/keys?action=oauth-token&id=${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
 /* ============================================
    Boards
    ============================================ */

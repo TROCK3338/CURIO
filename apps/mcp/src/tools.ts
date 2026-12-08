@@ -81,6 +81,16 @@ export const MCP_TOOLS: McpToolDefinition[] = [
 ];
 
 async function generateQueryEmbedding(text: string, env: Env): Promise<number[] | null> {
+  const input = text.slice(0, 2000);
+  if (env.AI) {
+    try {
+      const res = await env.AI.run('@cf/baai/bge-base-en-v1.5', { text: [input] });
+      const vec = res?.data?.[0];
+      if (Array.isArray(vec) && vec.length > 0) return vec;
+    } catch {
+      /* fall through to REST API fallback */
+    }
+  }
   if (!env.CLOUDFLARE_ACCOUNT_ID || !env.CLOUDFLARE_API_TOKEN) return null;
   try {
     const res = await fetch(
@@ -91,7 +101,7 @@ async function generateQueryEmbedding(text: string, env: Env): Promise<number[] 
           Authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ text: [text.slice(0, 2000)] }),
+        body: JSON.stringify({ text: [input] }),
       },
     );
     if (!res.ok) return null;
@@ -168,19 +178,18 @@ export async function callMcpTool(
                             AND (LOWER(COALESCE(title,'')) LIKE ? OR LOWER(COALESCE(summary,'')) LIKE ? OR LOWER(COALESCE(user_note,'')) LIKE ? OR LOWER(COALESCE(tags,'')) LIKE ?)
                           ORDER BY saved_at DESC
                           LIMIT ?`;
-      const keywordRes = await db.execute({
-        sql: keywordSql,
-        args: [...baseArgs, likePattern, likePattern, likePattern, likePattern, limit],
-      });
+      const [keywordRes, vec] = await Promise.all([
+        db.execute({
+          sql: keywordSql,
+          args: [...baseArgs, likePattern, likePattern, likePattern, likePattern, limit],
+        }),
+        generateQueryEmbedding(query, env),
+      ]);
 
-      const byId = new Map<string, ReturnType<typeof formatRow>>();
-      for (const r of keywordRes.rows) {
-        const item = formatRow(r as Record<string, unknown>);
-        byId.set(item.id, item);
-      }
+      const keywordItems = keywordRes.rows.map(r => formatRow(r as Record<string, unknown>));
+      let vectorItems: Array<ReturnType<typeof formatRow>> = [];
 
-      const vec = await generateQueryEmbedding(query, env);
-      if (vec && byId.size < limit) {
+      if (vec) {
         try {
           const vecStr = `[${vec.join(',')}]`;
           const vecRes = await db.execute({
@@ -192,16 +201,39 @@ export async function callMcpTool(
                   LIMIT ?`,
             args: [vecStr, ...baseArgs, limit],
           });
-          for (const r of vecRes.rows) {
-            const item = formatRow(r as Record<string, unknown>);
-            if (!byId.has(item.id)) byId.set(item.id, item);
-          }
+          vectorItems = vecRes.rows.map(r => formatRow(r as Record<string, unknown>));
         } catch {
           /* vector_distance_cos unavailable in local SQLite fallback */
         }
       }
 
-      const items = [...byId.values()].slice(0, limit);
+      // True hybrid blend: items matching both keyword and vector first, then interleaved
+      const vectorIds = new Set(vectorItems.map(i => i.id));
+      const blended: Array<ReturnType<typeof formatRow>> = [];
+      const seen = new Set<string>();
+
+      for (const item of keywordItems) {
+        if (vectorIds.has(item.id) && !seen.has(item.id)) {
+          seen.add(item.id);
+          blended.push(item);
+        }
+      }
+
+      const maxLen = Math.max(keywordItems.length, vectorItems.length);
+      for (let i = 0; i < maxLen && blended.length < limit; i++) {
+        const kw = keywordItems[i];
+        if (kw && !seen.has(kw.id)) {
+          seen.add(kw.id);
+          blended.push(kw);
+        }
+        const vc = vectorItems[i];
+        if (vc && !seen.has(vc.id) && blended.length < limit) {
+          seen.add(vc.id);
+          blended.push(vc);
+        }
+      }
+
+      const items = blended.slice(0, limit);
       return { content: [{ type: 'text', text: JSON.stringify({ count: items.length, items }, null, 2) }] };
     }
 

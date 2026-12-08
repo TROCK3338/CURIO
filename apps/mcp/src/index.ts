@@ -1,3 +1,4 @@
+import { getDb } from './db';
 import type { Env } from './env';
 import { handleMcpRequest } from './mcp';
 import {
@@ -37,6 +38,20 @@ export default {
     try {
       if (path === '/' && request.method === 'GET') {
         response = jsonResponse({ name: 'curio-mcp', status: 'ok', mcpEndpoint: `${origin}/mcp` });
+      } else if (path === '/health' && request.method === 'GET') {
+        try {
+          await getDb(env).execute('SELECT 1');
+          response = jsonResponse({ status: 'ok', db: 'connected' });
+        } catch (dbErr) {
+          response = jsonResponse(
+            {
+              status: 'error',
+              db: 'disconnected',
+              error: dbErr instanceof Error ? dbErr.message : 'Database connection failed',
+            },
+            503,
+          );
+        }
       } else if (path.startsWith('/.well-known/oauth-protected-resource')) {
         response = oauthProtectedResourceMetadata(origin);
       } else if (path.startsWith('/.well-known/oauth-authorization-server')) {

@@ -138,8 +138,10 @@ const SCHEMA_STATEMENTS: string[] = [
     client_id TEXT NOT NULL,
     client_name TEXT NOT NULL,
     token_hash TEXT UNIQUE NOT NULL,
+    refresh_token_hash TEXT,
     scope TEXT NOT NULL DEFAULT 'curio:read curio:write',
     created_at TEXT NOT NULL,
+    expires_at TEXT,
     last_used_at TEXT,
     revoked_at TEXT
   )`,
@@ -284,6 +286,13 @@ export function initializeSchema(): Promise<void> {
         sql: `UPDATE items SET deleted_at = ?, done_at = NULL WHERE done_at IS NOT NULL AND deleted_at IS NULL`,
         args: [new Date().toISOString()],
       });
+      const oauthTokenColumns = await client.execute(`PRAGMA table_info(oauth_tokens)`);
+      if (!oauthTokenColumns.rows.some(r => String(r.name) === 'refresh_token_hash')) {
+        await client.execute(`ALTER TABLE oauth_tokens ADD COLUMN refresh_token_hash TEXT`);
+      }
+      if (!oauthTokenColumns.rows.some(r => String(r.name) === 'expires_at')) {
+        await client.execute(`ALTER TABLE oauth_tokens ADD COLUMN expires_at TEXT`);
+      }
       await client.batch([
         `CREATE INDEX IF NOT EXISTS idx_items_user_id ON items(user_id, saved_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_clusters_user_id ON clusters(user_id, generated_at DESC)`,

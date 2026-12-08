@@ -55,6 +55,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
     }
 
+    if (req.method === 'GET' && action === 'oauth-tokens') {
+      const result = await getDb().execute({
+        sql: `SELECT id, client_id, client_name, scope, created_at, last_used_at
+              FROM oauth_tokens
+              WHERE user_id = ? AND revoked_at IS NULL
+              ORDER BY created_at DESC`,
+        args: [userId],
+      });
+      const tokens = result.rows.map(r => ({
+        id: String(r.id),
+        clientId: String(r.client_id),
+        clientName: String(r.client_name),
+        scope: String(r.scope || 'curio:read curio:write'),
+        createdAt: String(r.created_at),
+        lastUsedAt: r.last_used_at ? String(r.last_used_at) : null,
+      }));
+      return res.status(200).json({ tokens });
+    }
+
     if (req.method === 'GET') {
       return res.status(200).json({ keys: await listSaveKeys(userId) });
     }
@@ -96,6 +115,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!parsed.success) return res.status(400).json({ error: 'Invalid request' });
       const { key, summary } = await createSaveKey(userId, parsed.data.label ?? '');
       return res.status(201).json({ key, ...summary });
+    }
+
+    if (req.method === 'DELETE' && action === 'oauth-token') {
+      const id = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
+      if (!id) return res.status(400).json({ error: 'Missing token id' });
+      const result = await getDb().execute({
+        sql: `UPDATE oauth_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL`,
+        args: [new Date().toISOString(), id, userId],
+      });
+      if ((result.rowsAffected ?? 0) === 0) {
+        return res.status(404).json({ error: 'Connected app not found' });
+      }
+      return res.status(200).json({ success: true, id });
     }
 
     const id = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
