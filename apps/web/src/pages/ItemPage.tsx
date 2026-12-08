@@ -29,7 +29,7 @@ import { useBoards, useBoardsForItem } from '../hooks/useBoards';
 import { BoardPicker, boardLabel } from '../components/BoardPicker';
 import { Cover } from '../components/Cover';
 import { Sheet } from '../components/Sheet';
-import { AskItemPanel, AskItemSheet } from '../components/AskItemOrb';
+import { DynamicIslandAsk } from '../components/AskItemOrb';
 import { SaveRow, SaveRowSkeleton, shareItem, timeAgo } from '../components/SaveCard';
 import { useErrorToast, useSuccessToast } from '../components/ui/Toast';
 import { COLLECTIONS, calendarUrl, isCollectionType, mapsUrl } from '../utils/collections';
@@ -53,15 +53,10 @@ export function ItemPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
-  const [queuedQuestion, setQueuedQuestion] = useState<string | null>(null);
   const [heroImage, setHeroImage] = useState(true);
   const [summaryTab, setSummaryTab] = useState<'short' | 'full'>('short');
   const clear = useClear();
   const clearAndLeave = () => item && clear(item.id, () => navigate('/', { replace: true }));
-  const openAsk = (question?: string) => {
-    if (question) setQueuedQuestion(question);
-    setAskOpen(true);
-  };
 
   useEffect(() => {
     if (!id) return;
@@ -69,7 +64,6 @@ export function ItemPage() {
     setIsLoading(true);
     setSummaryTab('short');
     setAskOpen(false);
-    setQueuedQuestion(null);
     (async () => {
       try {
         const local = await getItemLocally(id);
@@ -165,19 +159,22 @@ export function ItemPage() {
           )}
         />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-background to-transparent lg:hidden" />
-        <div className="absolute inset-x-0 top-0 flex items-center justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
           <button
             type="button"
             onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/'))}
-            className="pressable flex h-10 w-10 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md"
+            className="pressable flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md"
             aria-label="Back"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
+          {!item.deletedAt && (
+            <DynamicIslandAsk item={item} open={askOpen} onOpenChange={setAskOpen} />
+          )}
           <button
             type="button"
             onClick={() => setMenuOpen(true)}
-            className="pressable flex h-10 w-10 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md"
+            className="pressable flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md"
             aria-label="More actions"
           >
             <MoreHorizontal className="h-5 w-5" />
@@ -283,11 +280,8 @@ export function ItemPage() {
             <p className="text-[15.5px] leading-relaxed">
               {summaryTab === 'full' && canExpandSummary ? fullSummary : shortSummary}
             </p>
-            {!item.deletedAt && <AskItemPanel item={item} embedded onAsk={openAsk} />}
           </section>
         )}
-
-        {!shortSummary && !item.deletedAt && <AskItemPanel item={item} onAsk={openAsk} />}
 
         {Object.entries(entities).map(([type, data]) => (
           <EntityDetail key={type} type={type} data={data as Record<string, any>} />
@@ -338,7 +332,7 @@ export function ItemPage() {
       <Sheet open={menuOpen} onClose={() => setMenuOpen(false)}>
         <div className="divide-y overflow-hidden rounded-2xl border bg-elevated">
           {!item.deletedAt && (
-            <MenuRow icon={Sparkles} label="Ask AI about this save" onClick={() => { setMenuOpen(false); openAsk(); }} />
+            <MenuRow icon={Sparkles} label="Ask AI about this save" onClick={() => { setMenuOpen(false); setAskOpen(true); }} />
           )}
           <MenuRow icon={Pencil} label="Edit title, note & tags" onClick={() => { setMenuOpen(false); setEditOpen(true); }} />
           <MenuRow icon={Copy} label="Copy link" onClick={() => { setMenuOpen(false); void copyLink(); }} />
@@ -366,16 +360,6 @@ export function ItemPage() {
           )
         }
       />
-
-      {!item.deletedAt && (
-        <AskItemSheet
-          open={askOpen}
-          item={item}
-          initialQuestion={queuedQuestion}
-          onInitialQuestionConsumed={() => setQueuedQuestion(null)}
-          onClose={() => setAskOpen(false)}
-        />
-      )}
     </article>
   );
 }

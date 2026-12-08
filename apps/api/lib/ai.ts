@@ -104,6 +104,31 @@ async function generateText(
   return JSON.stringify(out); // some models return already-parsed JSON
 }
 
+/**
+ * Fast System-1 text generation using Llama 3.1 8B directly (e.g. MemoRAG
+ * global-memory clue generation) so retrieval stays low-latency while System 2
+ * synthesis uses Llama 3.3 70B.
+ */
+export async function generateFastText(
+  prompt: string,
+  opts: { maxTokens?: number; temperature?: number } = {},
+): Promise<string> {
+  const payload = {
+    messages: [
+      { role: 'system', content: PROMPTS.SYSTEM },
+      { role: 'user', content: prompt },
+    ],
+    max_tokens: opts.maxTokens ?? 256,
+    temperature: opts.temperature ?? 0.2,
+  };
+
+  const result = await runModel<{ response?: unknown }>(FALLBACK_TEXT_MODEL, payload);
+  const out = result.response;
+  if (typeof out === 'string') return out;
+  if (out == null) return '';
+  return JSON.stringify(out);
+}
+
 function extractJson(text: string, kind: 'object' | 'array'): unknown {
   const pattern = kind === 'object' ? /\{[\s\S]*\}/ : /\[[\s\S]*\]/;
   const match = text.match(pattern);

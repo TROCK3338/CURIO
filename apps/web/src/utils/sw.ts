@@ -2,8 +2,24 @@
  * Service Worker Registration & Update Handling
  */
 
+let controllerChangeBound = false;
+let reloadingForUpdate = false;
+
 export async function registerSW(): Promise<void> {
   if (!('serviceWorker' in navigator)) return;
+
+  // Auto-reload installed PWAs when a new service worker takes control,
+  // but only if a previous controller existed (never on first-ever install)
+  // and at most once per page load.
+  if (!controllerChangeBound) {
+    controllerChangeBound = true;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloadingForUpdate) return;
+      reloadingForUpdate = true;
+      window.location.reload();
+    });
+  }
 
   try {
     const registration = await navigator.serviceWorker.register('/sw.js', {

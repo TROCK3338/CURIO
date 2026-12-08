@@ -6,8 +6,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { z } from 'zod';
 import { requireAuth, setCorsHeaders } from './lib/auth.js';
-import { initializeSchema, semanticSearch, getItem } from './lib/db.js';
-import { generateEmbedding, chatWithSaves, askAboutItem } from './lib/ai.js';
+import { initializeSchema, getItem } from './lib/db.js';
+import { chatWithSaves, askAboutItem } from './lib/ai.js';
+import { memoRagRetrieve } from './lib/memoRag.js';
 import { parseGitHubRepo, cleanReadme } from './lib/extractor.js';
 import type { ChatResponse, SavedItem } from './lib/types';
 
@@ -80,11 +81,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const [relatedItems, extraContent] = await Promise.all([
         (async () => {
           try {
-            const vec = item.embedding && item.embedding.length > 0
-              ? new Float32Array(item.embedding)
-              : await generateEmbedding(message);
-            const { items } = await semanticSearch(vec, { userId }, 6, 0);
-            return items.filter(r => r.id !== item.id).slice(0, 3);
+            const { items } = await memoRagRetrieve(userId, message, {
+              excludeId: item.id,
+              focusTitle: item.title ?? undefined,
+              limit: 3,
+            });
+            return items;
           } catch {
             return [] as SavedItem[];
           }
@@ -102,14 +104,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       } as ChatResponse);
     }
 
-    // Find relevant items using semantic search scoped to this user
-    const queryEmbedding = await generateEmbedding(message);
-    const { items } = await semanticSearch(queryEmbedding, { ...(filter || {}), userId }, contextLimit * 2, 0, message);
-
-    let relevantItems: SavedItem[] = items;
-    if (items.length > 0) {
-      relevantItems = items.slice(0, contextLimit);
-    }
+    // Find relevant items via MemoRAG dual-system clue-guided retrieval
+    const { items: relevantItems } = await memoRagRetrieve(userId, message, {
+      filter,
+      limit: contextLimit,
+    });
 
     const result = await chatWithSaves(message, relevantItems, contextLimit);
 
