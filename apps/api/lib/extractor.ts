@@ -180,50 +180,117 @@ export interface MetaTags {
   [key: string]: string | string[] | undefined;
 }
 
+function isPrivateIPv4(ip: string): boolean {
+  const m = ip.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!m) return false;
+  const [a, b] = [parseInt(m[1], 10), parseInt(m[2], 10)];
+  return (
+    a === 0 || a === 10 || a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) || // carrier-grade NAT
+    (a === 169 && b === 254) ||           // link-local / cloud metadata
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    a >= 224                              // multicast / reserved
+  );
+}
+
+function isPrivateIPv6(ip: string): boolean {
+  const v = ip.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!v.includes(':')) return false;
+  if (v === '::' || v === '::1') return true;
+  const mapped = v.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mapped) return isPrivateIPv4(mapped[1]);
+  if (/^::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}$/.test(v)) return true; // hex-form mapped v4: refuse
+  return /^(fc|fd|fe[89ab]|ff)/.test(v); // unique-local, link-local, multicast
+}
+
+/** Hostname check before any fetch. WHATWG URL already turns "2130706433" into "127.0.0.1". */
 export function isPrivateOrLoopback(hostname: string): boolean {
-  const lower = hostname.toLowerCase().trim();
+  const lower = hostname.toLowerCase().trim().replace(/\.$/, '');
   if (
     lower === 'localhost' ||
-    lower === '127.0.0.1' ||
-    lower === '0.0.0.0' ||
-    lower === '::1' ||
-    lower === '[::1]' ||
+    lower.endsWith('.localhost') ||
     lower.endsWith('.local') ||
-    lower.endsWith('.internal')
+    lower.endsWith('.internal') ||
+    lower.endsWith('.lan') ||
+    lower.endsWith('.home.arpa')
   ) {
     return true;
   }
+  return isPrivateIPv4(lower) || isPrivateIPv6(lower);
+}
 
-  const ipv4Match = lower.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (ipv4Match) {
-    const a = parseInt(ipv4Match[1], 10);
-    const b = parseInt(ipv4Match[2], 10);
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
+/** Resolves the host and refuses if any address is private (catches DNS names pointing inside). */
+async function resolvesToPrivate(hostname: string): Promise<boolean> {
+  const bare = hostname.replace(/^\[|\]$/g, '');
+  if (/^[\d.]+$/.test(bare) || bare.includes(':')) return isPrivateOrLoopback(hostname);
+  try {
+    const { lookup } = await import('node:dns/promises');
+    const addrs = await lookup(bare, { all: true });
+    return addrs.some(a => isPrivateOrLoopback(a.address));
+  } catch {
+    return true; // unresolvable: nothing useful to fetch anyway
   }
+}
 
-  return false;
+const MAX_REDIRECTS = 5;
+const MAX_HTML_BYTES = 1_500_000;
+
+/** fetch() that re-checks every redirect hop against private networks. */
+async function safeFetch(url: string, init: RequestInit): Promise<Response | null> {
+  let current = url;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const parsed = new URL(current);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (isPrivateOrLoopback(parsed.hostname) || (await resolvesToPrivate(parsed.hostname))) return null;
+    const res = await fetch(current, { ...init, redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return null;
+      current = new URL(loc, current).toString();
+      continue;
+    }
+    return res;
+  }
+  return null;
+}
+
+async function readTextCapped(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (total < maxBytes) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.byteLength;
+  }
+  reader.cancel().catch(() => {});
+  const buf = new Uint8Array(Math.min(total, maxBytes));
+  let off = 0;
+  for (const c of chunks) {
+    const take = Math.min(c.byteLength, buf.length - off);
+    buf.set(c.subarray(0, take), off);
+    off += take;
+    if (off >= buf.length) break;
+  }
+  return new TextDecoder().decode(buf);
 }
 
 export async function fetchMetaTags(url: string): Promise<MetaTags | null> {
   try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    if (isPrivateOrLoopback(parsed.hostname)) return null;
-
-    const response = await fetch(url, {
+    const response = await safeFetch(url, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; CURIO/1.0; +https://curio-omega-tawny.vercel.app)',
         'Accept': 'text/html,application/xhtml+xml',
       },
       signal: AbortSignal.timeout(8000),
-      redirect: 'follow',
     });
 
-    if (!response.ok) return null;
-    const html = await response.text();
+    if (!response || !response.ok) return null;
+    const html = await readTextCapped(response, MAX_HTML_BYTES);
 
     const meta: MetaTags = {};
     const metaRegex = /<meta\s+(?:property|name)=["']([^"']+)["']\s+content=["']([^"']*)["']/gi;
@@ -537,11 +604,21 @@ async function fetchGitHubRepo(owner: string, repo: string): Promise<Partial<Enr
 export async function enrichUrl(url: string, platform: Platform): Promise<EnrichedMetadata> {
   const result: EnrichedMetadata = {};
 
+  // For an issue / PR / file link, the repo's title and README are only context:
+  // the page's own title and description (from oEmbed/meta below) should win.
+  let deepLinkRepo: { title?: string; description?: string } | null = null;
   if (platform === 'github') {
     const parsed = parseGitHubRepo(url);
     if (parsed) {
       const gh = await fetchGitHubRepo(parsed.owner, parsed.repo);
-      if (gh) Object.assign(result, gh);
+      if (gh) {
+        Object.assign(result, gh);
+        if (!parsed.isRoot) {
+          deepLinkRepo = { title: result.title, description: result.description };
+          result.title = undefined;
+          result.description = undefined;
+        }
+      }
     }
   }
 
@@ -561,6 +638,11 @@ export async function enrichUrl(url: string, platform: Platform): Promise<Enrich
     result.authorDisplayName = result.authorDisplayName || meta.author;
     result.publishedAt = result.publishedAt || meta.publishedTime;
     result.tags = result.tags?.length ? result.tags : meta.tags;
+  }
+
+  if (deepLinkRepo) {
+    result.title = result.title || deepLinkRepo.title;
+    result.description = result.description || deepLinkRepo.description;
   }
 
   switch (platform) {

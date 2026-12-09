@@ -169,7 +169,7 @@ export function ItemPage() {
             <ArrowLeft className="h-5 w-5" />
           </button>
           {!item.deletedAt && (
-            <DynamicIslandAsk item={item} open={askOpen} onOpenChange={setAskOpen} />
+            <DynamicIslandAsk key={item.id} item={item} open={askOpen} onOpenChange={setAskOpen} />
           )}
           <button
             type="button"

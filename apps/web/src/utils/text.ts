@@ -144,7 +144,7 @@ function stripCaptionSpam(raw: string): { clean: string; cta?: string } {
   let cta: string | undefined;
   const ctaMatch = text.match(/(?:💬\s*)?(Comment\s+["'“][^"'”]+["'”][^.!?\n]*(?:[.!?]|(?=\s*⚠️|\s*Follow|$)))/i);
   if (ctaMatch && ctaMatch.index !== undefined && ctaMatch.index > 20) {
-    cta = ctaMatch[1].replace(/[⚠️📌💬]+/g, '').trim();
+    cta = ctaMatch[1].replace(/(?:⚠️?|📌|💬)+/gu, '').trim();
     text = text.slice(0, ctaMatch.index).trim();
   }
 
@@ -281,12 +281,27 @@ export function cleanSummary(input: string | null | undefined): string {
   return stripped.charAt(0).toUpperCase() + stripped.slice(1);
 }
 
+const ABBREVIATION = /(?:^|[\s(])(?:(?:[A-Za-z]\.){1,3}|e\.g\.|i\.e\.|etc\.|vs\.|approx\.|(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|No|Inc|Ltd|Co)\.)$/;
+
+/** Ends at the first real sentence break, not at "U.S.", "e.g." or "Dr.". */
+export function firstSentence(text: string): string {
+  const ends = /[.!?](?=\s|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = ends.exec(text))) {
+    const upTo = text.slice(0, m.index + 1);
+    if (m[0] === '.' && ABBREVIATION.test(upTo)) continue;
+    const next = text.slice(m.index + 1).trimStart();
+    if (next && !/^[A-Z0-9"“'‘(\p{Extended_Pictographic}]/u.test(next)) continue;
+    return upTo;
+  }
+  return text;
+}
+
 /** First crisp sentence (capped ~130 chars on a word boundary) for fast scanning. */
 export function oneLineSummary(input: string | null | undefined): string {
   const clean = cleanSummary(input);
   if (!clean) return '';
-  const sentenceMatch = clean.match(/^(.+?[.!?])(?:\s|$)/);
-  const first = sentenceMatch ? sentenceMatch[1] : clean;
+  const first = firstSentence(clean);
   if (first.length <= 130) return first;
   const cut = first.slice(0, 129).replace(/\s+\S*$/, '');
   return `${cut || first.slice(0, 129)}…`;

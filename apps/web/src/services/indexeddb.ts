@@ -106,12 +106,19 @@ export async function addToQueue(payload: ShareTargetData & { userNote?: string 
 
 export async function getPendingQueue(): Promise<OfflineQueueItem[]> {
   return db.queue
-    .filter(q => q.status === 'pending' || q.status === 'syncing' || (q.status === 'failed' && q.retries < 3))
+    .filter(q => q.status === 'pending' || q.status === 'syncing' || (q.status === 'failed' && (Number(q.retries) || 0) < 3))
     .toArray();
 }
 
 export async function updateQueueStatus(id: string, status: OfflineQueueItem['status'], error?: string): Promise<void> {
-  await db.queue.update(id, { status, error, retries: status === 'failed' ? (await db.queue.get(id))!.retries + 1 : undefined });
+  // Only a failure bumps the retry count; other transitions leave it alone (it used to be
+  // wiped to undefined on 'syncing', turning the next failure into NaN and blocking retries).
+  if (status === 'failed') {
+    const current = await db.queue.get(id);
+    await db.queue.update(id, { status, error, retries: (Number(current?.retries) || 0) + 1 });
+  } else {
+    await db.queue.update(id, { status, error });
+  }
 }
 
 export async function clearSyncedQueue(): Promise<void> {

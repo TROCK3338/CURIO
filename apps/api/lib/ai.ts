@@ -23,6 +23,12 @@ const EMBEDDING_MODEL = '@cf/baai/bge-base-en-v1.5';
 const EMBEDDING_DIMENSIONS = 768; // must match the vector column size in the DB
 
 const REQUEST_TIMEOUT_MS = 25_000;
+/** The 70B model gets a short leash: if it's slow, the 8B fallback still fits the request budget. */
+const PRIMARY_TIMEOUT_MS = 12_000;
+/** Fast 8B helper calls (clues, short rewrites) shouldn't hold a request hostage. */
+const FAST_TIMEOUT_MS = 10_000;
+/** Skip the general-knowledge second pass if the first already used this much of the budget. */
+const ASK_TIER2_BUDGET_MS = 12_000;
 
 // Small models have short context windows, so keep prompts compact.
 const MAX_EMBEDDING_CHARS = 2000;
@@ -48,7 +54,7 @@ interface CloudflareResponse<T> {
   errors?: Array<{ code?: number; message?: string }>;
 }
 
-async function runModel<T>(model: string, body: unknown): Promise<T> {
+async function runModel<T>(model: string, body: unknown, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   const { accountId, apiToken } = getCredentials();
   const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
 
@@ -59,7 +65,7 @@ async function runModel<T>(model: string, body: unknown): Promise<T> {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   let json: CloudflareResponse<T> | null = null;
@@ -92,7 +98,7 @@ async function generateText(
 
   let result: { response?: unknown };
   try {
-    result = await runModel<{ response?: unknown }>(PRIMARY_TEXT_MODEL, payload);
+    result = await runModel<{ response?: unknown }>(PRIMARY_TEXT_MODEL, payload, PRIMARY_TIMEOUT_MS);
   } catch (err) {
     console.warn('[AI] Primary 70B model failed, falling back to 8B:', err instanceof Error ? err.message : err);
     result = await runModel<{ response?: unknown }>(FALLBACK_TEXT_MODEL, payload);
@@ -122,7 +128,7 @@ export async function generateFastText(
     temperature: opts.temperature ?? 0.2,
   };
 
-  const result = await runModel<{ response?: unknown }>(FALLBACK_TEXT_MODEL, payload);
+  const result = await runModel<{ response?: unknown }>(FALLBACK_TEXT_MODEL, payload, FAST_TIMEOUT_MS);
   const out = result.response;
   if (typeof out === 'string') return out;
   if (out == null) return '';
@@ -340,6 +346,7 @@ RULES:
 
 Question: ${question}`;
 
+  const startedAt = Date.now();
   try {
     const tier1 = (await generateText(ragPrompt, { maxTokens: 700, temperature: 0.2 })).trim();
 
@@ -348,6 +355,14 @@ Question: ${question}`;
         answer: tier1,
         citations: citationsFromAnswer(tier1, usedRelated),
         source: 'rag',
+      };
+    }
+
+    if (Date.now() - startedAt > ASK_TIER2_BUDGET_MS) {
+      return {
+        answer: "That isn't covered in this save, and the AI is slow right now. Try asking again in a moment.",
+        citations: [],
+        source: 'ai',
       };
     }
 

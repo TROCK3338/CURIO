@@ -102,11 +102,8 @@ export function DynamicIslandAsk({ item, open, onOpenChange }: DynamicIslandAskP
     [isPending, mutate],
   );
 
-  // Reset conversation when navigating to a different save
-  useEffect(() => {
-    setTurns([]);
-    setInput('');
-  }, [item.id]);
+  // Each save gets a fresh instance (ItemPage keys this by item.id), so an answer
+  // still in flight for the previous save can't land in this thread.
 
   // Body scroll lock, Escape to close, and spring entrance animation
   useEffect(() => {

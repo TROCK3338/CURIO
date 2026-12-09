@@ -205,6 +205,8 @@ function blobToFloat32(raw: unknown): Float32Array | null {
  * Computes 1-click board suggestions for recent active unboarded saves in the
  * user's All feed by comparing their embeddings against existing boarded items.
  */
+const MAX_VECTORS_PER_BOARD = 30;
+
 export async function suggestBoardsForUnboarded(
   userId: string,
   limit = 40,
@@ -212,13 +214,17 @@ export async function suggestBoardsForUnboarded(
   const db = getDb();
 
   const boardedRes = await db.execute({
-    sql: `SELECT b.id AS board_id, b.name, b.emoji, i.embedding
-          FROM board_items bi
-          JOIN boards b ON b.id = bi.board_id
-          JOIN board_members m ON m.board_id = b.id AND m.user_id = ?
-          JOIN items i ON i.id = bi.item_id
-          WHERE i.embedding IS NOT NULL AND i.deleted_at IS NULL`,
-    args: [userId],
+    // Only each board's most recent items: enough signal, bounded transfer and CPU
+    sql: `SELECT board_id, name, emoji, embedding FROM (
+            SELECT b.id AS board_id, b.name, b.emoji, i.embedding,
+                   ROW_NUMBER() OVER (PARTITION BY b.id ORDER BY bi.added_at DESC) AS rn
+            FROM board_items bi
+            JOIN boards b ON b.id = bi.board_id
+            JOIN board_members m ON m.board_id = b.id AND m.user_id = ?
+            JOIN items i ON i.id = bi.item_id
+            WHERE i.embedding IS NOT NULL AND i.deleted_at IS NULL
+          ) WHERE rn <= ?`,
+    args: [userId, MAX_VECTORS_PER_BOARD],
   });
 
   if (boardedRes.rows.length === 0) return {};

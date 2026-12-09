@@ -479,6 +479,16 @@ function parseGenericJsonUrls(data: unknown): ParsedImportItem[] {
    Unified Dispatcher & Merger
    ============================================ */
 
+/**
+ * Plain-text fallback. In CSV/TSV files a URL ends at the cell separator, so
+ * `"Title",https://a.com/x,1700000000` yields https://a.com/x, not the rest of the row.
+ */
+export function extractPlainUrls(name: string, text: string): string[] {
+  const isTable = /\.(csv|tsv)$/i.test(name);
+  const tokens = isTable ? text.split(/[\s,;\t"]+/) : text.split(/\s+/);
+  return [...new Set(tokens.map(findUrl).filter((u): u is string => !!u))];
+}
+
 function parseSingleTextFile(name: string, text: string): { source: ImportSource; items: ParsedImportItem[] } {
   const lower = name.toLowerCase();
 
@@ -517,8 +527,7 @@ function parseSingleTextFile(name: string, text: string): { source: ImportSource
     }
   }
 
-  const urls = [...new Set(text.split(/\s+/).map(findUrl).filter((u): u is string => !!u))];
-  return { source: 'text', items: urls.map(url => ({ url })) };
+  return { source: 'text', items: extractPlainUrls(name, text).map(url => ({ url })) };
 }
 
 function mergeParsedItems(batches: Array<{ source: ImportSource; items: ParsedImportItem[] }>): ParsedImportResult {

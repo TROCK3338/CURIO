@@ -21,23 +21,47 @@ import type { ExtractedEntities, Platform } from './lib/types';
 
 const TIME_BUDGET_MS = 20_000;
 
+/** Over-long text is clipped instead of failing the whole 250-item batch. */
+const clipped = (max: number) => z.string().transform(v => v.slice(0, max));
+const clippedList = (maxLen: number, maxItems: number, lower = false) =>
+  z.array(z.unknown()).transform(arr =>
+    [...new Set(
+      arr
+        .filter((v): v is string => typeof v === 'string')
+        .map(v => (lower ? v.trim().toLowerCase() : v.trim()).slice(0, maxLen).trim())
+        .filter(Boolean),
+    )].slice(0, maxItems),
+  );
+
 const ImportItemSchema = z.object({
   url: z.string().trim().url(),
-  title: z.string().max(500).nullable().optional(),
-  userNote: z.string().max(10_000).nullable().optional(),
-  summary: z.string().max(5_000).nullable().optional(),
-  tags: z.array(z.string().trim().toLowerCase().max(40)).max(30).optional(),
+  title: clipped(500).nullable().optional(),
+  userNote: clipped(10_000).nullable().optional(),
+  summary: clipped(5_000).nullable().optional(),
+  tags: clippedList(40, 30, true).optional(),
   entities: z.record(z.unknown()).optional(),
-  authorUsername: z.string().max(120).nullable().optional(),
-  authorDisplayName: z.string().max(200).nullable().optional(),
-  thumbnailUrl: z.string().max(2000).nullable().optional(),
-  mediaUrl: z.string().max(2000).nullable().optional(),
-  savedAt: z.string().optional(),
-  boards: z.array(z.string().trim().min(1).max(60)).max(10).optional(),
+  authorUsername: clipped(120).nullable().optional(),
+  authorDisplayName: clipped(200).nullable().optional(),
+  thumbnailUrl: z.string().max(2000).nullable().optional().catch(null),
+  mediaUrl: z.string().max(2000).nullable().optional().catch(null),
+  savedAt: z.string().optional().catch(undefined),
+  boards: clippedList(60, 10).optional(),
 });
 
+/** One malformed entry (bad URL etc.) is skipped, not the whole batch. */
 const BulkImportSchema = z.object({
-  items: z.array(ImportItemSchema).min(1).max(500),
+  items: z
+    .array(z.unknown())
+    .min(1)
+    .max(500)
+    .transform(arr => {
+      const valid: Array<z.infer<typeof ImportItemSchema>> = [];
+      for (const raw of arr) {
+        const r = ImportItemSchema.safeParse(raw);
+        if (r.success) valid.push(r.data);
+      }
+      return { valid, invalid: arr.length - valid.length };
+    }),
   createBoards: z.boolean().default(true),
 });
 
@@ -119,7 +143,7 @@ async function runBulkImport(userId: string, payload: z.infer<typeof BulkImportS
   }
 
   const byUrl = new Map<string, NormalizedEntry>();
-  for (const raw of payload.items) {
+  for (const raw of payload.items.valid) {
     const canon = canonicalize(raw.url);
     if (!canon) continue;
 
@@ -152,7 +176,7 @@ async function runBulkImport(userId: string, payload: z.infer<typeof BulkImportS
 
   const entries = [...byUrl.values()];
   if (entries.length === 0) {
-    return { imported: 0, skipped: 0, boardsCreated: 0, pendingCount: await countPendingEnrichment(userId) };
+    return { imported: 0, skipped: payload.items.invalid, boardsCreated: 0, pendingCount: await countPendingEnrichment(userId) };
   }
 
   // Look up existing items in chunks of 200
@@ -174,7 +198,7 @@ async function runBulkImport(userId: string, payload: z.infer<typeof BulkImportS
   }
 
   let imported = 0;
-  let skipped = 0;
+  let skipped = payload.items.invalid;
   const boardToItemIds = new Map<string, string[]>();
 
   const toInsert: Array<NormalizedEntry & { id: string }> = [];
@@ -298,6 +322,14 @@ async function runWorkBatch(userId: string, limit: number) {
       if (updated.enrichmentStatus === 'enriched') enriched++;
     } catch (error) {
       console.error(`[Import] Work failed for item ${item.id}:`, error);
+      // Count the failure so a repeatedly-throwing item drops out of the queue
+      // (getUserItemsToEnrich skips attempts >= 3) instead of looping forever.
+      await getDb()
+        .execute({
+          sql: `UPDATE items SET enrichment_attempts = COALESCE(enrichment_attempts, 0) + 1 WHERE id = ? AND user_id = ?`,
+          args: [item.id, userId],
+        })
+        .catch(() => {});
     }
   }
 

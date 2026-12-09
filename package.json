@@ -16,7 +16,7 @@
     "build:web": "npm run build --workspace=apps/web",
     "db:push": "npm run db:push --workspace=apps/api",
     "db:studio": "npm run db:studio --workspace=apps/api",
-    "test": "npm run test --workspace=apps/api"
+    "test": "npm run test --workspace=apps/api && npm run test --workspace=apps/mcp"
   },
   "devDependencies": {
     "typescript": "^5.4.0",

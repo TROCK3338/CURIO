@@ -34,7 +34,13 @@ function findEocd(view: DataView): number {
   return -1;
 }
 
+/** Phones can't hold multi-GB exports in memory; ask for the inner files instead. */
+const MAX_ZIP_BYTES = 1024 * 1024 * 1024;
+const TOO_BIG_MESSAGE =
+  'This ZIP is too large to open here. Unzip it and upload just the files with your saves (.json, .html or .csv).';
+
 export async function readZipTextFiles(file: File): Promise<ZipTextEntry[]> {
+  if (file.size > MAX_ZIP_BYTES) throw new Error(TOO_BIG_MESSAGE);
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
   const view = new DataView(buffer);
@@ -44,6 +50,8 @@ export async function readZipTextFiles(file: File): Promise<ZipTextEntry[]> {
 
   const totalEntries = view.getUint16(eocdOffset + 10, true);
   const cdOffset = view.getUint32(eocdOffset + 16, true);
+  // ZIP64 archives (over 4GB or 65,535 entries) mark these fields as 0xFFFF…
+  if (totalEntries === 0xffff || cdOffset === 0xffffffff) throw new Error(TOO_BIG_MESSAGE);
 
   const decoder = new TextDecoder('utf-8');
   const results: ZipTextEntry[] = [];
@@ -77,7 +85,11 @@ export async function readZipTextFiles(file: File): Promise<ZipTextEntry[]> {
     if (method === 0) {
       plain = slice;
     } else if (method === 8) {
-      plain = await inflateRaw(slice);
+      try {
+        plain = await inflateRaw(slice);
+      } catch {
+        continue; // one corrupt entry shouldn't sink the whole import
+      }
     } else {
       continue;
     }

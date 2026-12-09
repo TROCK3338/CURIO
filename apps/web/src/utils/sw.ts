@@ -8,16 +8,27 @@ let reloadingForUpdate = false;
 export async function registerSW(): Promise<void> {
   if (!('serviceWorker' in navigator)) return;
 
-  // Auto-reload installed PWAs when a new service worker takes control,
-  // but only if a previous controller existed (never on first-ever install)
-  // and at most once per page load.
+  // When a new service worker takes control (only if a previous controller existed,
+  // never on first install), reload once, but not while the user is mid-task:
+  // wait until the tab is in the background, so typed questions or a sign-in
+  // consent screen aren't wiped by a deploy.
   if (!controllerChangeBound) {
     controllerChangeBound = true;
     const hadController = Boolean(navigator.serviceWorker.controller);
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadController || reloadingForUpdate) return;
+    const reloadNow = () => {
+      if (reloadingForUpdate) return;
       reloadingForUpdate = true;
       window.location.reload();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloadingForUpdate) return;
+      if (document.visibilityState === 'hidden') return reloadNow();
+      const onHidden = () => {
+        if (document.visibilityState !== 'hidden') return;
+        document.removeEventListener('visibilitychange', onHidden);
+        reloadNow();
+      };
+      document.addEventListener('visibilitychange', onHidden);
     });
   }
 

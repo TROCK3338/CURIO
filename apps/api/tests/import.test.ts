@@ -114,4 +114,24 @@ describe('bulk import & 1-week triage', () => {
     const facetsAfter = await db.getLibraryFacets('user-test');
     expect(facetsAfter.triage).toBe(0);
   });
+
+  it('skips a malformed row and clips over-long fields instead of failing the batch', async () => {
+    const req: any = {
+      method: 'POST',
+      query: {},
+      headers: {},
+      body: {
+        createBoards: true,
+        items: [
+          { url: 'not a url' },
+          { url: 'https://example.com/long', tags: ['x'.repeat(80)], boards: ['B'.repeat(90)], title: 't'.repeat(900) },
+        ],
+      },
+    };
+    const res = mockRes();
+    await importHandler(req, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.imported).toBe(1);
+    expect(res.body.skipped).toBe(1);
+  });
 });
