@@ -14,8 +14,12 @@ export const SAVE_KEY_PREFIX = 'curio_sk_';
 export const MCP_TOKEN_PREFIX = 'curio_mcp_';
 const MAX_ACTIVE_KEYS = 10;
 
+/** 'save' = iPhone Shortcut (can only save links); 'mcp' = AI app key (can also read via MCP). */
+export type SaveKeyKind = 'save' | 'mcp';
+
 export interface SaveKeySummary {
   id: string;
+  kind: SaveKeyKind;
   label: string;
   prefix: string;
   createdAt: string;
@@ -34,7 +38,11 @@ export function looksLikeMcpToken(token: string): boolean {
   return token.startsWith(MCP_TOKEN_PREFIX) && token.length > MCP_TOKEN_PREFIX.length + 20;
 }
 
-export async function createSaveKey(userId: string, label: string): Promise<{ key: string; summary: SaveKeySummary }> {
+export async function createSaveKey(
+  userId: string,
+  label: string,
+  kind: SaveKeyKind = 'save',
+): Promise<{ key: string; summary: SaveKeySummary }> {
   const db = getDb();
   const active = await db.execute({
     sql: `SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ? AND revoked_at IS NULL`,
@@ -47,15 +55,16 @@ export async function createSaveKey(userId: string, label: string): Promise<{ ke
   const key = SAVE_KEY_PREFIX + randomBytes(24).toString('base64url');
   const summary: SaveKeySummary = {
     id: randomUUID(),
-    label: label.trim().slice(0, 60) || 'iPhone Shortcut',
+    kind,
+    label: label.trim().slice(0, 60) || (kind === 'mcp' ? 'AI app key' : 'iPhone Shortcut'),
     prefix: key.slice(0, SAVE_KEY_PREFIX.length + 4),
     createdAt: new Date().toISOString(),
     lastUsedAt: null,
   };
 
   await db.execute({
-    sql: `INSERT INTO api_keys (id, user_id, key_hash, prefix, label, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-    args: [summary.id, userId, hashKey(key), summary.prefix, summary.label, summary.createdAt],
+    sql: `INSERT INTO api_keys (id, user_id, key_hash, prefix, label, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    args: [summary.id, userId, hashKey(key), summary.prefix, summary.label, kind, summary.createdAt],
   });
 
   return { key, summary };
@@ -63,12 +72,13 @@ export async function createSaveKey(userId: string, label: string): Promise<{ ke
 
 export async function listSaveKeys(userId: string): Promise<SaveKeySummary[]> {
   const result = await getDb().execute({
-    sql: `SELECT id, label, prefix, created_at, last_used_at FROM api_keys
+    sql: `SELECT id, kind, label, prefix, created_at, last_used_at FROM api_keys
           WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`,
     args: [userId],
   });
   return result.rows.map(r => ({
     id: String(r.id),
+    kind: String(r.kind ?? 'save') === 'mcp' ? 'mcp' : 'save',
     label: String(r.label),
     prefix: String(r.prefix),
     createdAt: String(r.created_at),
@@ -104,16 +114,29 @@ export async function verifySaveKey(key: string): Promise<string | null> {
   return String(row.user_id);
 }
 
-/** Returns the owner's user id for a valid, unrevoked OAuth MCP token, or null. */
+/** Legacy tokens issued before expires_at existed get the old 30-day lifetime from created_at. */
+export function isTokenExpired(expiresAt: unknown, createdAt: unknown, now = Date.now()): boolean {
+  const exp = expiresAt
+    ? new Date(String(expiresAt)).getTime()
+    : new Date(String(createdAt)).getTime() + 30 * 24 * 60 * 60 * 1000;
+  return !Number.isFinite(exp) || exp <= now;
+}
+
+/**
+ * Returns the owner's user id for a valid, unrevoked, unexpired OAuth MCP token that
+ * was granted write access (the only thing an MCP token may do on this API is save links).
+ */
 export async function verifyMcpToken(token: string): Promise<string | null> {
   if (!looksLikeMcpToken(token)) return null;
   const db = getDb();
   const result = await db.execute({
-    sql: `SELECT id, user_id FROM oauth_tokens WHERE token_hash = ? AND revoked_at IS NULL`,
+    sql: `SELECT * FROM oauth_tokens WHERE token_hash = ? AND revoked_at IS NULL`,
     args: [hashKey(token)],
   });
   const row = result.rows[0];
-  if (!row) return null;
+  if (!row || isTokenExpired(row.expires_at, row.created_at)) return null;
+  const scopes = String(row.scope || '').split(/\s+/);
+  if (!scopes.includes('curio:write')) return null;
 
   db.execute({
     sql: `UPDATE oauth_tokens SET last_used_at = ? WHERE id = ?`,

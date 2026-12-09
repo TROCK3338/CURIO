@@ -43,14 +43,8 @@ export default {
           await getDb(env).execute('SELECT 1');
           response = jsonResponse({ status: 'ok', db: 'connected' });
         } catch (dbErr) {
-          response = jsonResponse(
-            {
-              status: 'error',
-              db: 'disconnected',
-              error: dbErr instanceof Error ? dbErr.message : 'Database connection failed',
-            },
-            503,
-          );
+          console.error('[MCP] health check failed', dbErr);
+          response = jsonResponse({ status: 'error', db: 'disconnected' }, 503);
         }
       } else if (path.startsWith('/.well-known/oauth-protected-resource')) {
         response = oauthProtectedResourceMetadata(origin);
@@ -68,13 +62,8 @@ export default {
         response = jsonResponse({ error: 'Not found' }, 404);
       }
     } catch (err) {
-      response = jsonResponse(
-        {
-          error: 'server_error',
-          error_description: err instanceof Error ? err.message : 'Internal server error',
-        },
-        500,
-      );
+      console.error('[MCP] unhandled error', path, err);
+      response = jsonResponse({ error: 'server_error', error_description: 'Internal server error' }, 500);
     }
 
     return withCors(response);

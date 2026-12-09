@@ -59,8 +59,8 @@ export async function handleMcpRequest(request: Request, env: Env, origin: strin
     });
   }
 
-  const userId = await authenticateBearer(bearerToken, env);
-  if (!userId) {
+  const auth = await authenticateBearer(bearerToken, env);
+  if (!auth) {
     return new Response(JSON.stringify({ error: 'invalid_token' }), {
       status: 401,
       headers: {
@@ -70,12 +70,19 @@ export async function handleMcpRequest(request: Request, env: Env, origin: strin
     });
   }
 
-  let msg: JsonRpcRequest;
+  let parsed: unknown;
   try {
-    msg = (await request.json()) as JsonRpcRequest;
+    parsed = await request.json();
   } catch {
     return rpcError(null, -32700, 'Parse error', 400);
   }
+  if (Array.isArray(parsed)) {
+    return rpcError(null, -32600, 'Batch requests are not supported', 400);
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return rpcError(null, -32600, 'Invalid Request', 400);
+  }
+  const msg = parsed as JsonRpcRequest;
 
   const method = msg.method ?? '';
 
@@ -111,7 +118,7 @@ export async function handleMcpRequest(request: Request, env: Env, origin: strin
       msg.params?.arguments && typeof msg.params.arguments === 'object'
         ? (msg.params.arguments as Record<string, unknown>)
         : {};
-    const result = await callMcpTool(toolName, toolArgs, userId, bearerToken, env);
+    const result = await callMcpTool(toolName, toolArgs, auth, bearerToken, env);
     return rpcResult(msg.id, result);
   }
 

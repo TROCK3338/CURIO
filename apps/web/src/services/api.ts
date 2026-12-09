@@ -237,6 +237,8 @@ export async function downloadExport(): Promise<void> {
 
 export interface SaveKeySummary {
   id: string;
+  /** 'save' = iPhone Shortcut (save-only); 'mcp' = AI app key (can read your library). */
+  kind?: 'save' | 'mcp';
   label: string;
   prefix: string;
   createdAt: string;
@@ -248,10 +250,13 @@ export async function listSaveKeys(): Promise<SaveKeySummary[]> {
 }
 
 /** Returns the full key; it is never shown again. */
-export async function createSaveKey(label: string): Promise<SaveKeySummary & { key: string }> {
+export async function createSaveKey(
+  label: string,
+  kind: 'save' | 'mcp' = 'save',
+): Promise<SaveKeySummary & { key: string }> {
   return fetchJson<SaveKeySummary & { key: string }>('/keys', {
     method: 'POST',
-    body: JSON.stringify({ label }),
+    body: JSON.stringify({ label, kind }),
   });
 }
 
@@ -259,8 +264,28 @@ export async function revokeSaveKey(id: string): Promise<void> {
   await fetchJson<{ success: boolean }>(`/keys?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
-export async function getOAuthClient(clientId: string): Promise<{ client_id: string; client_name: string }> {
-  return fetchJson(`/keys?action=oauth-client&client_id=${encodeURIComponent(clientId)}`);
+export interface OAuthClientInfo {
+  client_id: string;
+  client_name: string;
+  /** Host the approval is sent back to, e.g. "claude.ai". */
+  redirect_host: string;
+  /** "Claude" / "ChatGPT" / "Gemini" when the redirect host belongs to that app, else null. */
+  known_app: string | null;
+  /** True for a CLI/IDE bridge on this computer (http://localhost). */
+  local: boolean;
+  /** Server-built, registered-only URL for "Deny". */
+  deny_url: string;
+}
+
+/** Validates client_id + redirect_uri server-side; throws if the redirect isn't registered. */
+export async function getOAuthClient(params: {
+  client_id: string;
+  redirect_uri: string;
+  state?: string;
+}): Promise<OAuthClientInfo> {
+  const q = new URLSearchParams({ action: 'oauth-client', client_id: params.client_id, redirect_uri: params.redirect_uri });
+  if (params.state) q.set('state', params.state);
+  return fetchJson(`/keys?${q.toString()}`);
 }
 
 export async function approveOAuthClient(params: {

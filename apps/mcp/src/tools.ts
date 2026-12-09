@@ -1,4 +1,4 @@
-import { getDb } from './db';
+import { getDb, type AuthContext } from './db';
 import type { Env } from './env';
 
 export interface McpToolDefinition {
@@ -139,11 +139,12 @@ function formatRow(r: Record<string, unknown>) {
 export async function callMcpTool(
   name: string,
   args: Record<string, unknown>,
-  userId: string,
+  auth: AuthContext,
   bearerToken: string,
   env: Env,
 ): Promise<{ content: Array<{ type: 'text'; text: string }>; isError?: boolean }> {
   const db = getDb(env);
+  const userId = auth.userId;
 
   try {
     if (name === 'search_saves') {
@@ -171,11 +172,12 @@ export async function callMcpTool(
         baseArgs.push(userId, boardName);
       }
 
-      const likePattern = `%${query.toLowerCase()}%`;
+      // Escape LIKE wildcards so "%" or "_" in a query match literally
+      const likePattern = `%${query.toLowerCase().replace(/[\\%_]/g, c => `\\${c}`)}%`;
       const keywordSql = `SELECT id, url, platform, title, user_note, summary, tags, entities, author_username, author_display_name, saved_at
                           FROM items
                           WHERE ${conditions.join(' AND ')}
-                            AND (LOWER(COALESCE(title,'')) LIKE ? OR LOWER(COALESCE(summary,'')) LIKE ? OR LOWER(COALESCE(user_note,'')) LIKE ? OR LOWER(COALESCE(tags,'')) LIKE ?)
+                            AND (LOWER(COALESCE(title,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(summary,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(user_note,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(tags,'')) LIKE ? ESCAPE '\\')
                           ORDER BY saved_at DESC
                           LIMIT ?`;
       const [keywordRes, vec] = await Promise.all([
@@ -311,6 +313,12 @@ export async function callMcpTool(
     }
 
     if (name === 'save_link') {
+      if (!auth.scopes.has('curio:write')) {
+        return {
+          content: [{ type: 'text', text: 'This connection is read-only. Reconnect CURIO with write access to save links.' }],
+          isError: true,
+        };
+      }
       const url = typeof args.url === 'string' ? args.url.trim() : '';
       const note = typeof args.note === 'string' ? args.note.trim() : undefined;
       if (!/^https?:\/\//i.test(url)) {
@@ -334,8 +342,9 @@ export async function callMcpTool(
 
     return { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true };
   } catch (err) {
+    console.error('[MCP] tool error', name, err);
     return {
-      content: [{ type: 'text', text: err instanceof Error ? err.message : 'Tool execution error' }],
+      content: [{ type: 'text', text: 'CURIO hit an error running this tool. Please try again.' }],
       isError: true,
     };
   }

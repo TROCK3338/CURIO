@@ -43,14 +43,29 @@ export async function ensureOAuthTables(env: Env): Promise<void> {
         client_id TEXT NOT NULL,
         client_name TEXT NOT NULL,
         token_hash TEXT UNIQUE NOT NULL,
+        refresh_token_hash TEXT,
         scope TEXT NOT NULL DEFAULT 'curio:read curio:write',
         created_at TEXT NOT NULL,
+        expires_at TEXT,
+        refresh_expires_at TEXT,
         last_used_at TEXT,
         revoked_at TEXT
       )`,
     ],
     'write',
   );
+  // Tables created by older builds miss the newer columns. Concurrent isolates may race
+  // on ALTER; a "duplicate column" error just means another one already added it.
+  const info = await getDb(env).execute(`PRAGMA table_info(oauth_tokens)`);
+  const cols = new Set(info.rows.map(r => String(r.name)));
+  for (const col of ['refresh_token_hash', 'expires_at', 'refresh_expires_at']) {
+    if (cols.has(col)) continue;
+    try {
+      await getDb(env).execute(`ALTER TABLE oauth_tokens ADD COLUMN ${col} TEXT`);
+    } catch (err) {
+      if (!/duplicate column/i.test(err instanceof Error ? err.message : String(err))) throw err;
+    }
+  }
   oauthSchemaDone = true;
 }
 
@@ -77,7 +92,35 @@ export function randomToken(prefix: string, byteLength = 24): string {
   return `${prefix}${b64}`;
 }
 
-export async function authenticateBearer(token: string, env: Env): Promise<string | null> {
+export type Scope = 'curio:read' | 'curio:write';
+export const ALL_SCOPES: Scope[] = ['curio:read', 'curio:write'];
+
+/** Keeps only known scopes; empty or unknown input falls back to read + write. */
+export function normalizeScope(raw: unknown): string {
+  const requested = typeof raw === 'string' ? raw.split(/\s+/).filter(Boolean) : [];
+  const kept = ALL_SCOPES.filter(s => requested.includes(s));
+  return (kept.length ? kept : ALL_SCOPES).join(' ');
+}
+
+export interface AuthContext {
+  userId: string;
+  scopes: Set<Scope>;
+}
+
+/** Legacy tokens issued before expires_at existed get the old 30-day lifetime from created_at. */
+export function isExpired(
+  expiresAt: unknown,
+  createdAt: unknown,
+  legacyTtlMs = 30 * 24 * 60 * 60 * 1000,
+  now = Date.now(),
+): boolean {
+  const exp = expiresAt
+    ? new Date(String(expiresAt)).getTime()
+    : new Date(String(createdAt)).getTime() + legacyTtlMs;
+  return !Number.isFinite(exp) || exp <= now;
+}
+
+export async function authenticateBearer(token: string, env: Env): Promise<AuthContext | null> {
   const clean = token.trim();
   if (!clean) return null;
 
@@ -86,30 +129,33 @@ export async function authenticateBearer(token: string, env: Env): Promise<strin
 
   if (clean.startsWith(MCP_TOKEN_PREFIX)) {
     const res = await db.execute({
-      sql: `SELECT id, user_id FROM oauth_tokens WHERE token_hash = ? AND revoked_at IS NULL`,
+      sql: `SELECT * FROM oauth_tokens WHERE token_hash = ? AND revoked_at IS NULL`,
       args: [hash],
     });
     const row = res.rows[0];
-    if (!row) return null;
+    if (!row || isExpired(row.expires_at, row.created_at)) return null;
     db.execute({
       sql: `UPDATE oauth_tokens SET last_used_at = ? WHERE id = ?`,
       args: [new Date().toISOString(), String(row.id)],
     }).catch(() => {});
-    return String(row.user_id);
+    const scopes = new Set(normalizeScope(row.scope).split(' ') as Scope[]);
+    return { userId: String(row.user_id), scopes };
   }
 
   if (clean.startsWith(SAVE_KEY_PREFIX)) {
+    // Only keys created for AI apps ("mcp" kind) can read the library.
+    // iPhone Shortcut save keys stay save-only, so a leaked Shortcut can't expose saves.
     const res = await db.execute({
-      sql: `SELECT id, user_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL`,
+      sql: `SELECT * FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL`,
       args: [hash],
     });
     const row = res.rows[0];
-    if (!row) return null;
+    if (!row || String(row.kind ?? 'save') !== 'mcp') return null;
     db.execute({
       sql: `UPDATE api_keys SET last_used_at = ? WHERE id = ?`,
       args: [new Date().toISOString(), String(row.id)],
     }).catch(() => {});
-    return String(row.user_id);
+    return { userId: String(row.user_id), scopes: new Set(ALL_SCOPES) };
   }
 
   return null;

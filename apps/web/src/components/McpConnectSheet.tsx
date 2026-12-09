@@ -109,7 +109,7 @@ export function McpConnectSheet({ open, onClose }: { open: boolean; onClose: () 
     setGeneratingKey(true);
     setKeyError(null);
     try {
-      const created = await createSaveKey('MCP CLI');
+      const created = await createSaveKey('MCP CLI', 'mcp');
       setGeneratedKey(created.key);
       const readyJson = JSON.stringify(
         {

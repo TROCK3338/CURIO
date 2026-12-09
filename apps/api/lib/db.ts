@@ -142,6 +142,7 @@ const SCHEMA_STATEMENTS: string[] = [
     scope TEXT NOT NULL DEFAULT 'curio:read curio:write',
     created_at TEXT NOT NULL,
     expires_at TEXT,
+    refresh_expires_at TEXT,
     last_used_at TEXT,
     revoked_at TEXT
   )`,
@@ -273,13 +274,36 @@ export function initializeSchema(): Promise<void> {
       if (!itemColumns.rows.some(r => String(r.name) === 'triaged_at')) {
         await client.execute(`ALTER TABLE items ADD COLUMN triaged_at TEXT`);
       }
+      // One-off data migrations run once, not as a full-table scan on every cold start
+      await client.execute(
+        `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`,
+      );
+      const applied = new Set(
+        (await client.execute(`SELECT name FROM schema_migrations`)).rows.map(r => String(r.name)),
+      );
+      const runOnce = async (name: string, sql: string) => {
+        if (applied.has(name)) return;
+        await client.execute(sql);
+        await client.execute({
+          sql: `INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES (?, ?)`,
+          args: [name, new Date().toISOString()],
+        });
+      };
       // Backfill older GitHub saves that were saved as 'generic' before 'github' existed
-      await client.execute(`
-        UPDATE items SET platform = 'github'
-        WHERE platform = 'generic'
-          AND (LOWER(url) LIKE 'https://github.com/%/%' OR LOWER(url) LIKE 'http://github.com/%/%'
-               OR LOWER(url) LIKE 'https://www.github.com/%/%' OR LOWER(url) LIKE 'http://www.github.com/%/%')
-      `);
+      await runOnce(
+        '2026-12-github-platform-backfill',
+        `UPDATE items SET platform = 'github'
+         WHERE platform = 'generic'
+           AND (LOWER(url) LIKE 'https://github.com/%/%' OR LOWER(url) LIKE 'http://github.com/%/%'
+                OR LOWER(url) LIKE 'https://www.github.com/%/%' OR LOWER(url) LIKE 'http://www.github.com/%/%')`,
+      );
+      // Save keys gain a kind: 'save' (iPhone Shortcut, save-only) or 'mcp' (AI apps, can read).
+      const apiKeyColumns = await client.execute(`PRAGMA table_info(api_keys)`);
+      if (!apiKeyColumns.rows.some(r => String(r.name) === 'kind')) {
+        await client.execute(`ALTER TABLE api_keys ADD COLUMN kind TEXT NOT NULL DEFAULT 'save'`);
+      }
+      // Keys made by the old "Generate & Copy Key Config" button were AI-app keys
+      await runOnce('2026-12-api-keys-mcp-kind', `UPDATE api_keys SET kind = 'mcp' WHERE label = 'MCP CLI'`);
       // "Done" now means "clear to the Bin": move saves marked done before that change
       // into Recently deleted with a fresh retention window (a no-op once migrated)
       await client.execute({
@@ -292,6 +316,9 @@ export function initializeSchema(): Promise<void> {
       }
       if (!oauthTokenColumns.rows.some(r => String(r.name) === 'expires_at')) {
         await client.execute(`ALTER TABLE oauth_tokens ADD COLUMN expires_at TEXT`);
+      }
+      if (!oauthTokenColumns.rows.some(r => String(r.name) === 'refresh_expires_at')) {
+        await client.execute(`ALTER TABLE oauth_tokens ADD COLUMN refresh_expires_at TEXT`);
       }
       await client.batch([
         `CREATE INDEX IF NOT EXISTS idx_items_user_id ON items(user_id, saved_at DESC)`,

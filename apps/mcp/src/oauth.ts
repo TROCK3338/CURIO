@@ -1,24 +1,24 @@
-import { base64UrlSha256, ensureOAuthTables, getDb, MCP_TOKEN_PREFIX, randomToken, sha256Hex } from './db';
+import {
+  base64UrlSha256,
+  ensureOAuthTables,
+  getDb,
+  isExpired,
+  MCP_TOKEN_PREFIX,
+  normalizeScope,
+  randomToken,
+  sha256Hex,
+} from './db';
 import type { Env } from './env';
 
-const ACCESS_TOKEN_TTL_SECONDS = 2592000; // 30 days
+/** Access tokens are short-lived; AI apps refresh them silently with the refresh token. */
+export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60; // 1 hour
+/** A refresh token dies if the app goes unused this long (each refresh slides it forward). */
+export const REFRESH_TOKEN_TTL_SECONDS = 60 * 24 * 60 * 60; // 60 days
 const REFRESH_TOKEN_PREFIX = 'curio_rt_';
-
-let tokenColumnsDone = false;
-
-async function ensureOAuthTokenColumns(env: Env): Promise<void> {
-  if (tokenColumnsDone) return;
-  const db = getDb(env);
-  const info = await db.execute(`PRAGMA table_info(oauth_tokens)`);
-  const cols = new Set(info.rows.map(r => String(r.name)));
-  if (!cols.has('refresh_token_hash')) {
-    await db.execute(`ALTER TABLE oauth_tokens ADD COLUMN refresh_token_hash TEXT`);
-  }
-  if (!cols.has('expires_at')) {
-    await db.execute(`ALTER TABLE oauth_tokens ADD COLUMN expires_at TEXT`);
-  }
-  tokenColumnsDone = true;
-}
+const MAX_REDIRECT_URIS = 10;
+const MAX_REDIRECT_URI_LENGTH = 2000;
+/** Private-use callback schemes of desktop AI editors (RFC 8252); PKCE protects them. */
+export const DESKTOP_APP_SCHEMES = ['cursor:', 'vscode:', 'vscode-insiders:', 'windsurf:'];
 
 export function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -54,6 +54,26 @@ export function oauthAuthorizationServerMetadata(origin: string): Response {
   });
 }
 
+/**
+ * Redirect URIs must be https, http only on this machine (localhost / 127.0.0.1 / [::1],
+ * used by CLI bridges like mcp-remote), or a known desktop editor scheme (cursor://, vscode://).
+ * No javascript:, data:, or plain-http remote hosts.
+ */
+export function isAllowedRedirectUri(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || raw.length > MAX_REDIRECT_URI_LENGTH) return false;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.username || u.password || u.hash) return false;
+  if (DESKTOP_APP_SCHEMES.includes(u.protocol)) return true;
+  if (u.protocol === 'https:') return true;
+  if (u.protocol === 'http:') return ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+  return false;
+}
+
 /** RFC 7591 Dynamic Client Registration (required by Claude, ChatGPT, Gemini). */
 export async function handleRegister(request: Request, env: Env): Promise<Response> {
   await ensureOAuthTables(env);
@@ -65,10 +85,19 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
   }
 
   const rawUris = Array.isArray(body.redirect_uris) ? body.redirect_uris : [];
-  const redirectUris = rawUris.filter((u): u is string => typeof u === 'string' && /^https?:\/\//.test(u));
-  if (redirectUris.length === 0) {
-    return jsonResponse({ error: 'invalid_redirect_uri', error_description: 'At least one http(s) redirect_uri is required' }, 400);
+  if (rawUris.length > MAX_REDIRECT_URIS) {
+    return jsonResponse({ error: 'invalid_redirect_uri', error_description: 'Too many redirect_uris' }, 400);
   }
+  if (rawUris.length === 0 || !rawUris.every(isAllowedRedirectUri)) {
+    return jsonResponse(
+      {
+        error: 'invalid_redirect_uri',
+        error_description: 'redirect_uris must be https URLs (http is only allowed for localhost)',
+      },
+      400,
+    );
+  }
+  const redirectUris = rawUris as string[];
 
   const clientName = typeof body.client_name === 'string' && body.client_name.trim()
     ? body.client_name.trim().slice(0, 80)
@@ -91,21 +120,28 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
   }, 201);
 }
 
-/** OAuth 2.1 Authorization Endpoint: validates PKCE & redirects to CURIO web consent screen. */
+/** OAuth 2.1 Authorization Endpoint: validates the client & PKCE, then hands off to CURIO's consent screen. */
 export async function handleAuthorize(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const clientId = url.searchParams.get('client_id') ?? '';
   const redirectUri = url.searchParams.get('redirect_uri') ?? '';
   const codeChallenge = url.searchParams.get('code_challenge') ?? '';
   const method = url.searchParams.get('code_challenge_method') ?? 'S256';
+  const responseType = url.searchParams.get('response_type') ?? 'code';
   const state = url.searchParams.get('state') ?? '';
-  const scope = url.searchParams.get('scope') ?? 'curio:read curio:write';
+  const scope = normalizeScope(url.searchParams.get('scope'));
 
   if (!clientId || !redirectUri || !codeChallenge) {
     return jsonResponse({ error: 'invalid_request', error_description: 'Missing client_id, redirect_uri, or code_challenge' }, 400);
   }
+  if (responseType !== 'code') {
+    return jsonResponse({ error: 'unsupported_response_type' }, 400);
+  }
   if (method !== 'S256') {
     return jsonResponse({ error: 'invalid_request', error_description: 'Only S256 code_challenge_method is supported' }, 400);
+  }
+  if (!/^[A-Za-z0-9_-]{43,128}$/.test(codeChallenge)) {
+    return jsonResponse({ error: 'invalid_request', error_description: 'Malformed code_challenge' }, 400);
   }
 
   await ensureOAuthTables(env);
@@ -118,6 +154,7 @@ export async function handleAuthorize(request: Request, env: Env): Promise<Respo
     return jsonResponse({ error: 'invalid_client' }, 400);
   }
   const allowed = JSON.parse(String(row.rows[0].redirect_uris || '[]')) as string[];
+  // Never redirect anywhere that wasn't registered: errors are shown here instead.
   if (!allowed.includes(redirectUri)) {
     return jsonResponse({ error: 'invalid_redirect_uri' }, 400);
   }
@@ -133,28 +170,45 @@ export async function handleAuthorize(request: Request, env: Env): Promise<Respo
   return Response.redirect(consent.toString(), 302);
 }
 
-/** OAuth 2.1 Token Endpoint: verifies PKCE verifier & issues a Bearer curio_mcp_ token. */
-export async function handleToken(request: Request, env: Env): Promise<Response> {
+async function readParams(request: Request): Promise<Record<string, string>> {
   const contentType = request.headers.get('content-type') || '';
-  let params: Record<string, string> = {};
-
+  const params: Record<string, string> = {};
   if (contentType.includes('application/json')) {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     for (const [k, v] of Object.entries(body)) {
       if (typeof v === 'string') params[k] = v;
     }
   } else {
-    const form = new URLSearchParams(await request.text());
-    form.forEach((v, k) => { params[k] = v; });
+    new URLSearchParams(await request.text()).forEach((v, k) => {
+      params[k] = v;
+    });
   }
+  return params;
+}
 
+function tokenResponse(accessToken: string, refreshToken: string, scope: string): Response {
+  return jsonResponse({
+    access_token: accessToken,
+    token_type: 'Bearer',
+    expires_in: ACCESS_TOKEN_TTL_SECONDS,
+    refresh_token: refreshToken,
+    scope,
+  });
+}
+
+function expiryIsoFromNow(seconds: number): string {
+  return new Date(Date.now() + seconds * 1000).toISOString();
+}
+
+/** OAuth 2.1 Token Endpoint: verifies PKCE and issues / rotates Bearer tokens. */
+export async function handleToken(request: Request, env: Env): Promise<Response> {
+  const params = await readParams(request);
   const grantType = params.grant_type;
   if (grantType !== 'authorization_code' && grantType !== 'refresh_token') {
     return jsonResponse({ error: 'unsupported_grant_type' }, 400);
   }
 
   await ensureOAuthTables(env);
-  await ensureOAuthTokenColumns(env);
   const db = getDb(env);
 
   if (grantType === 'refresh_token') {
@@ -165,7 +219,7 @@ export async function handleToken(request: Request, env: Env): Promise<Response>
 
     const refreshHash = await sha256Hex(refreshToken);
     const res = await db.execute({
-      sql: `SELECT id, user_id, client_id, scope FROM oauth_tokens WHERE refresh_token_hash = ? AND revoked_at IS NULL`,
+      sql: `SELECT * FROM oauth_tokens WHERE refresh_token_hash = ? AND revoked_at IS NULL`,
       args: [refreshHash],
     });
     const row = res.rows[0];
@@ -175,26 +229,36 @@ export async function handleToken(request: Request, env: Env): Promise<Response>
     if (clientId && clientId !== String(row.client_id)) {
       return jsonResponse({ error: 'invalid_grant', error_description: 'client_id mismatch' }, 400);
     }
+    // Legacy rows have no refresh expiry: give them the full window from creation.
+    if (isExpired(row.refresh_expires_at, row.created_at, REFRESH_TOKEN_TTL_SECONDS * 1000)) {
+      return jsonResponse({ error: 'invalid_grant', error_description: 'Refresh token expired' }, 400);
+    }
 
     const newAccessToken = randomToken(MCP_TOKEN_PREFIX, 24);
     const newRefreshToken = randomToken(REFRESH_TOKEN_PREFIX, 32);
     const now = new Date().toISOString();
-    const expiresAt = new Date(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000).toISOString();
 
-    await db.execute({
+    // Rotation is conditional on the old refresh hash, so two concurrent refreshes
+    // with the same token can't both win.
+    const upd = await db.execute({
       sql: `UPDATE oauth_tokens
-            SET token_hash = ?, refresh_token_hash = ?, expires_at = ?, last_used_at = ?
-            WHERE id = ? AND revoked_at IS NULL`,
-      args: [await sha256Hex(newAccessToken), await sha256Hex(newRefreshToken), expiresAt, now, String(row.id)],
+            SET token_hash = ?, refresh_token_hash = ?, expires_at = ?, refresh_expires_at = ?, last_used_at = ?
+            WHERE id = ? AND refresh_token_hash = ? AND revoked_at IS NULL`,
+      args: [
+        await sha256Hex(newAccessToken),
+        await sha256Hex(newRefreshToken),
+        expiryIsoFromNow(ACCESS_TOKEN_TTL_SECONDS),
+        expiryIsoFromNow(REFRESH_TOKEN_TTL_SECONDS),
+        now,
+        String(row.id),
+        refreshHash,
+      ],
     });
+    if ((upd.rowsAffected ?? 0) === 0) {
+      return jsonResponse({ error: 'invalid_grant', error_description: 'Refresh token already used' }, 400);
+    }
 
-    return jsonResponse({
-      access_token: newAccessToken,
-      token_type: 'Bearer',
-      expires_in: ACCESS_TOKEN_TTL_SECONDS,
-      refresh_token: newRefreshToken,
-      scope: String(row.scope || 'curio:read curio:write'),
-    });
+    return tokenResponse(newAccessToken, newRefreshToken, normalizeScope(row.scope));
   }
 
   const { code, code_verifier: codeVerifier, client_id: clientId, redirect_uri: redirectUri } = params;
@@ -234,41 +298,35 @@ export async function handleToken(request: Request, env: Env): Promise<Response>
     return jsonResponse({ error: 'invalid_grant', error_description: 'PKCE verification failed' }, 400);
   }
 
-  // Mark code single-use
-  await db.execute({
-    sql: `UPDATE oauth_codes SET used_at = ? WHERE code_hash = ?`,
+  // Claim the code atomically: only one request can flip used_at from NULL.
+  const claim = await db.execute({
+    sql: `UPDATE oauth_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL`,
     args: [new Date().toISOString(), codeHash],
   });
+  if ((claim.rowsAffected ?? 0) === 0) {
+    return jsonResponse({ error: 'invalid_grant', error_description: 'Authorization code already used' }, 400);
+  }
 
   const accessToken = randomToken(MCP_TOKEN_PREFIX, 24);
   const refreshToken = randomToken(REFRESH_TOKEN_PREFIX, 32);
-  const tokenHash = await sha256Hex(accessToken);
-  const refreshHash = await sha256Hex(refreshToken);
-  const tokenId = crypto.randomUUID();
-  const now = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000).toISOString();
+  const scope = normalizeScope(row.scope);
 
   await db.execute({
-    sql: `INSERT INTO oauth_tokens (id, user_id, client_id, client_name, token_hash, refresh_token_hash, scope, created_at, expires_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO oauth_tokens (id, user_id, client_id, client_name, token_hash, refresh_token_hash, scope, created_at, expires_at, refresh_expires_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
-      tokenId,
+      crypto.randomUUID(),
       String(row.user_id),
       String(row.client_id),
       String(row.client_name || 'AI Assistant'),
-      tokenHash,
-      refreshHash,
-      String(row.scope || 'curio:read curio:write'),
-      now,
-      expiresAt,
+      await sha256Hex(accessToken),
+      await sha256Hex(refreshToken),
+      scope,
+      new Date().toISOString(),
+      expiryIsoFromNow(ACCESS_TOKEN_TTL_SECONDS),
+      expiryIsoFromNow(REFRESH_TOKEN_TTL_SECONDS),
     ],
   });
 
-  return jsonResponse({
-    access_token: accessToken,
-    token_type: 'Bearer',
-    expires_in: ACCESS_TOKEN_TTL_SECONDS,
-    refresh_token: refreshToken,
-    scope: String(row.scope || 'curio:read curio:write'),
-  });
+  return tokenResponse(accessToken, refreshToken, scope);
 }

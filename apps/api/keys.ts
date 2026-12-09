@@ -13,12 +13,29 @@ import { z } from 'zod';
 import { requireAuth, setCorsHeaders } from './lib/auth.js';
 import { getDb, initializeSchema } from './lib/db.js';
 import { createSaveKey, hashKey, listSaveKeys, revokeSaveKey } from './lib/apiKeys.js';
+import { describeRedirect, normalizeScope } from './lib/oauth.js';
 
-const CreateSchema = z.object({ label: z.string().trim().max(60).optional() });
+const CreateSchema = z.object({
+  label: z.string().trim().max(60).optional(),
+  kind: z.enum(['save', 'mcp']).optional(),
+});
+async function loadRegisteredRedirect(clientId: string, redirectUri: string) {
+  const row = await getDb().execute({
+    sql: `SELECT client_id, client_name, redirect_uris FROM oauth_clients WHERE client_id = ?`,
+    args: [clientId],
+  });
+  if (row.rows.length === 0) return { error: 'Unknown OAuth client' as const };
+  const allowed = JSON.parse(String(row.rows[0].redirect_uris || '[]')) as string[];
+  const described = describeRedirect(redirectUri);
+  if (!allowed.includes(redirectUri) || !described) {
+    return { error: 'redirect_uri does not match registered client' as const };
+  }
+  return { clientName: String(row.rows[0].client_name), described };
+}
 const OAuthApproveSchema = z.object({
   client_id: z.string().min(1).max(200),
   redirect_uri: z.string().url(),
-  code_challenge: z.string().min(43).max(128),
+  code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
   scope: z.string().max(200).optional(),
   state: z.string().max(500).optional(),
 });
@@ -42,16 +59,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const action = Array.isArray(req.query.action) ? req.query.action[0] : req.query.action;
 
     if (req.method === 'GET' && action === 'oauth-client') {
-      const clientId = Array.isArray(req.query.client_id) ? req.query.client_id[0] : req.query.client_id;
-      if (!clientId) return res.status(400).json({ error: 'Missing client_id' });
-      const row = await getDb().execute({
-        sql: `SELECT client_id, client_name FROM oauth_clients WHERE client_id = ?`,
-        args: [clientId],
-      });
-      if (row.rows.length === 0) return res.status(404).json({ error: 'Unknown OAuth client' });
+      const q = (k: string) => (Array.isArray(req.query[k]) ? req.query[k]![0] : (req.query[k] as string | undefined));
+      const clientId = q('client_id');
+      const redirectUri = q('redirect_uri');
+      const state = q('state');
+      if (!clientId || !redirectUri) return res.status(400).json({ error: 'Missing client_id or redirect_uri' });
+      const found = await loadRegisteredRedirect(clientId, redirectUri);
+      if ('error' in found) return res.status(400).json({ error: found.error });
+      // Deny goes back to the *registered* redirect only, built here rather than in the browser
+      const deny = new URL(redirectUri);
+      deny.searchParams.set('error', 'access_denied');
+      if (state) deny.searchParams.set('state', state);
       return res.status(200).json({
-        client_id: String(row.rows[0].client_id),
-        client_name: String(row.rows[0].client_name),
+        client_id: clientId,
+        client_name: found.clientName,
+        redirect_host: found.described.host,
+        known_app: found.described.knownApp,
+        local: found.described.local,
+        deny_url: deny.toString(),
       });
     }
 
@@ -83,25 +108,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!parsed.success) return res.status(400).json({ error: 'Invalid OAuth request' });
       const { client_id, redirect_uri, code_challenge, scope, state } = parsed.data;
 
+      const found = await loadRegisteredRedirect(client_id, redirect_uri);
+      if ('error' in found) return res.status(400).json({ error: found.error });
       const db = getDb();
-      const clientRow = await db.execute({
-        sql: `SELECT redirect_uris FROM oauth_clients WHERE client_id = ?`,
-        args: [client_id],
-      });
-      if (clientRow.rows.length === 0) {
-        return res.status(400).json({ error: 'Unknown OAuth client' });
-      }
-      const allowedUris = JSON.parse(String(clientRow.rows[0].redirect_uris || '[]')) as string[];
-      if (!allowedUris.includes(redirect_uri)) {
-        return res.status(400).json({ error: 'redirect_uri does not match registered client' });
-      }
 
       const code = randomBytes(32).toString('base64url');
       const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
       await db.execute({
         sql: `INSERT INTO oauth_codes (code_hash, user_id, client_id, redirect_uri, code_challenge, scope, expires_at)
               VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        args: [hashKey(code), userId, client_id, redirect_uri, code_challenge, scope || 'curio:read curio:write', expiresAt],
+        args: [hashKey(code), userId, client_id, redirect_uri, code_challenge, normalizeScope(scope), expiresAt],
       });
 
       const target = new URL(redirect_uri);
@@ -113,7 +129,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method === 'POST') {
       const parsed = CreateSchema.safeParse(req.body ?? {});
       if (!parsed.success) return res.status(400).json({ error: 'Invalid request' });
-      const { key, summary } = await createSaveKey(userId, parsed.data.label ?? '');
+      const { key, summary } = await createSaveKey(userId, parsed.data.label ?? '', parsed.data.kind ?? 'save');
       return res.status(201).json({ key, ...summary });
     }
 
