@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation, Link } from 'react-router-dom';
 import { SignIn, useAuth } from '@clerk/react';
 import { ToastProvider } from './components/ui/Toast';
 import { Layout } from './components/Layout';
@@ -14,6 +14,7 @@ import { OnboardingPage } from './pages/OnboardingPage';
 import { DeletedPage } from './pages/DeletedPage';
 import { BoardPage } from './pages/BoardPage';
 import { OAuthAuthorizePage } from './pages/OAuthAuthorizePage';
+import { LandingPage } from './pages/LandingPage';
 import { setAuthTokenGetter } from './services/api';
 import { hasOnboarded } from './utils/install';
 
@@ -35,8 +36,24 @@ export function App() {
 
   return (
     <ToastProvider>
-      {!isSignedIn ? <SignInScreen /> : <SignedInRoutes />}
+      {!isSignedIn ? <PublicRoutes /> : <SignedInRoutes />}
     </ToastProvider>
+  );
+}
+
+function PublicRoutes() {
+  const location = useLocation();
+  // Deep-linked share or OAuth flows still show sign-in directly so Clerk returns to the same URL
+  if (location.pathname === '/share-target' || location.pathname === '/oauth/authorize') {
+    return <SignInScreen />;
+  }
+
+  return (
+    <Routes>
+      <Route path="/" element={<LandingPage />} />
+      <Route path="/sign-in/*" element={<SignInScreen showBackToLanding />} />
+      <Route path="*" element={<LandingPage />} />
+    </Routes>
   );
 }
 
@@ -69,7 +86,7 @@ function SignedInRoutes() {
   );
 }
 
-function SignInScreen() {
+function SignInScreen({ showBackToLanding = false }: { showBackToLanding?: boolean } = {}) {
   return (
     <div className="relative min-h-[100dvh] overflow-hidden bg-background">
       <div
@@ -81,6 +98,14 @@ function SignInScreen() {
         }}
       />
       <div className="relative mx-auto flex min-h-[100dvh] max-w-md flex-col items-center px-6 pb-10 pt-[max(3rem,env(safe-area-inset-top))]">
+        {showBackToLanding && (
+          <Link
+            to="/"
+            className="mb-4 self-start text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            &larr; Back to Curio
+          </Link>
+        )}
         <img src="/icons/icon-192x192.png" alt="" className="h-20 w-20 rounded-[26px] shadow-[0_16px_50px_hsl(var(--primary)/0.45)]" />
         <h1 className="mt-6 font-display text-[56px] italic leading-none">curio</h1>
         <p className="mt-3 max-w-xs text-center text-[17px] text-muted-foreground">
