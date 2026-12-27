@@ -14,7 +14,7 @@ import { useErrorToast, useSuccessToast } from './ui/Toast';
 import { cn } from '../utils/cn';
 
 /**
- * 1-week triage flow: shows unsorted saves older than 7 days one card at a time
+ * 3-day triage flow: shows unsorted saves older than 3 days one card at a time
  * with three quick decisions: + Board, Keep (don't remind again), or ✓ Clear (to Bin).
  */
 export function ReviewSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -75,11 +75,11 @@ export function ReviewSheet({ open, onClose }: { open: boolean; onClose: () => v
 
   return (
     <>
-      <Sheet open={open} onClose={onClose} title="Weekly review">
+      <Sheet open={open} onClose={onClose} title="3-day review">
         {triage.isLoading ? (
           <div className="flex flex-col items-center py-10">
             <Loader2 className="h-7 w-7 animate-spin text-primary" />
-            <p className="mt-3 text-sm text-muted-foreground">Loading saves from last week…</p>
+            <p className="mt-3 text-sm text-muted-foreground">Loading older saves…</p>
           </div>
         ) : !current ? (
           <div className="space-y-4 py-4 text-center">
@@ -89,7 +89,7 @@ export function ReviewSheet({ open, onClose }: { open: boolean; onClose: () => v
             <div>
               <p className="text-lg font-bold">All caught up!</p>
               <p className="mt-1 text-sm text-muted-foreground">
-                Every save over a week old is sorted or reviewed.
+                Every save over 3 days old is sorted or reviewed.
               </p>
             </div>
             <button

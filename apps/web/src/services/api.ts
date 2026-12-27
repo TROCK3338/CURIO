@@ -78,7 +78,7 @@ export interface SearchParams {
   status?: 'active' | 'done' | 'all' | 'deleted';
   /** Only saves on this board */
   boardId?: string;
-  /** Unsorted saves older than 7 days waiting for weekly triage */
+  /** Unsorted saves older than 3 days waiting for triage */
   triage?: boolean;
 }
 
@@ -88,7 +88,7 @@ export interface LibraryFacets {
   done?: number;
   /** Saves in Recently deleted */
   deleted?: number;
-  /** Unsorted saves older than 7 days waiting for weekly triage */
+  /** Unsorted saves older than 3 days waiting for triage */
   triage?: number;
   platforms: Record<string, number>;
   entities: Record<string, number>;
@@ -170,7 +170,7 @@ export interface ItemEdits {
   tags?: string[];
   /** Mark done (hidden from the library, still searchable) or move back */
   done?: boolean;
-  /** Mark as reviewed in the 1-week triage */
+  /** Mark as reviewed in the 3-day triage */
   triaged?: boolean;
 }
 

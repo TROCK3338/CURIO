@@ -27,7 +27,7 @@ beforeAll(async () => {
   await db.initializeSchema();
 });
 
-describe('bulk import & 1-week triage', () => {
+describe('bulk import & 3-day triage', () => {
   it('bulk-imports items, canonicalizes URLs, claims legacy saves, and creates boards', async () => {
     const legacyNow = new Date(Date.now() - 10 * 86400_000).toISOString();
     await db.upsertItem({
@@ -73,7 +73,12 @@ describe('bulk import & 1-week triage', () => {
           {
             url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
             title: 'Old unsorted video',
-            savedAt: new Date(Date.now() - 9 * 86400_000).toISOString(),
+            savedAt: new Date(Date.now() - 4 * 86400_000).toISOString(),
+          },
+          {
+            url: 'https://www.youtube.com/watch?v=recent2days12',
+            title: 'Recent 2-day unsorted video',
+            savedAt: new Date(Date.now() - 2 * 86400_000).toISOString(),
           },
           {
             url: 'https://www.youtube.com/watch?v=fresh123456',
@@ -87,7 +92,7 @@ describe('bulk import & 1-week triage', () => {
     await importHandler(req, res);
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.imported).toBe(3);
+    expect(res.body.imported).toBe(4);
     expect(res.body.skipped).toBe(1);
     expect(res.body.boardsCreated).toBe(2);
 
@@ -101,9 +106,9 @@ describe('bulk import & 1-week triage', () => {
     expect(claimed).not.toBeNull();
   });
 
-  it('filters 1-week unsorted items for triage and marks them triaged on Keep', async () => {
+  it('filters 3-day unsorted items for triage and marks them triaged on Keep', async () => {
     const facetsBefore = await db.getLibraryFacets('user-test');
-    expect(facetsBefore.triage).toBe(1); // Only 'Old unsorted video' (>7 days, not on any board)
+    expect(facetsBefore.triage).toBe(1); // Only 'Old unsorted video' (>3 days, not on any board; 2-day item excluded)
 
     const triageResults = await db.searchItems('', { userId: 'user-test', triage: true, status: 'active' });
     expect(triageResults.items.map(i => i.title)).toEqual(['Old unsorted video']);

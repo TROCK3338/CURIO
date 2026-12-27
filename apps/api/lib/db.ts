@@ -473,7 +473,7 @@ export async function updateItemFields(
   });
 }
 
-/** Marks a save as reviewed in the 1-week triage so it won't be nudged again. */
+/** Marks a save as reviewed in the 3-day triage so it won't be nudged again. */
 export async function markItemTriaged(id: string, userId: string): Promise<boolean> {
   const now = new Date().toISOString();
   const result = await getDb().execute({
@@ -581,9 +581,11 @@ export interface SearchFilters {
   status?: 'active' | 'done' | 'all' | 'deleted';
   /** Only saves on this board */
   boardId?: string;
-  /** Unsorted saves older than 7 days that haven't been triaged yet */
+  /** Unsorted saves older than 3 days that haven't been triaged yet */
   triage?: boolean;
 }
+
+export const TRIAGE_AGE_DAYS = 3;
 
 const ENTITY_TAG_FALLBACKS: Record<Exclude<EntityType, 'repo'>, string[]> = {
   recipe: ['recipe', 'cooking'],
@@ -656,10 +658,10 @@ function buildFilterConditions(filters: SearchFilters): { conditions: string[]; 
   }
 
   if (filters.triage) {
-    const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+    const cutoff = new Date(Date.now() - TRIAGE_AGE_DAYS * 86400_000).toISOString();
     conditions.push(`triaged_at IS NULL`);
     conditions.push(`saved_at <= ?`);
-    args.push(weekAgo);
+    args.push(cutoff);
     conditions.push(`NOT EXISTS (SELECT 1 FROM board_items bi WHERE bi.item_id = items.id)`);
   }
 
@@ -785,7 +787,7 @@ export interface LibraryFacets {
   done: number;
   /** Saves in Recently deleted */
   deleted: number;
-  /** Unsorted saves older than 7 days waiting for weekly triage */
+  /** Unsorted saves older than 3 days waiting for triage */
   triage: number;
   platforms: Record<string, number>;
   entities: Record<EntityType, number>;
@@ -800,7 +802,7 @@ export async function getLibraryFacets(userId: string): Promise<LibraryFacets> {
   ).join(', ');
 
   const active = `done_at IS NULL AND deleted_at IS NULL`;
-  const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const triageCutoff = new Date(Date.now() - TRIAGE_AGE_DAYS * 86400_000).toISOString();
   const [totals, platforms, tags, done, deleted, triage] = await Promise.all([
     db.execute({ sql: `SELECT COUNT(*) AS total, ${entityCounts} FROM items WHERE user_id = ? AND ${active}`, args: [userId] }),
     db.execute({ sql: `SELECT platform, COUNT(*) AS n FROM items WHERE user_id = ? AND ${active} GROUP BY platform ORDER BY n DESC`, args: [userId] }),
@@ -817,7 +819,7 @@ export async function getLibraryFacets(userId: string): Promise<LibraryFacets> {
       sql: `SELECT COUNT(*) AS n FROM items
             WHERE user_id = ? AND ${active} AND triaged_at IS NULL AND saved_at <= ?
               AND NOT EXISTS (SELECT 1 FROM board_items bi WHERE bi.item_id = items.id)`,
-      args: [userId, weekAgo],
+      args: [userId, triageCutoff],
     }),
   ]);
 

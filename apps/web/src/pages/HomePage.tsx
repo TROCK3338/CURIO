@@ -175,7 +175,7 @@ export function HomePage() {
           </span>
           <button type="button" onClick={() => setReviewOpen(true)} className="min-w-0 flex-1 text-left">
             <span className="block font-semibold leading-tight">
-              {facets!.triage} {facets!.triage === 1 ? 'save' : 'saves'} from over a week ago
+              {facets!.triage} {facets!.triage === 1 ? 'save' : 'saves'} from over 3 days ago
             </span>
             <span className="block text-[13px] text-muted-foreground">
               Add to a board or clear them out · Review →
@@ -188,7 +188,7 @@ export function HomePage() {
               try { localStorage.setItem(REVIEW_DISMISSED_KEY, currentWeekKey()); } catch { /* ignore */ }
             }}
             className="rounded-full p-1.5 text-muted-foreground hover:bg-accent"
-            aria-label="Dismiss weekly review"
+            aria-label="Dismiss 3-day review"
           >
             <X className="h-4 w-4" />
           </button>
