@@ -315,7 +315,7 @@ function embeddingToBlob(embedding: number[] | null): Buffer | null {
 }
 
 /** Every column except the embedding BLOB (~3 KB per row) for list/search queries. */
-const ITEM_COLUMNS = `id, user_id, url, platform, title, user_note, summary, tags, entities,
+export const ITEM_COLUMNS = `id, user_id, url, platform, title, user_note, summary, tags, entities,
   media_url, thumbnail_url, author_username, author_display_name, published_at,
   saved_at, updated_at, enrichment_status, enrichment_error, done_at, deleted_at`;
 
@@ -525,6 +525,27 @@ export async function getItemsToRetry(limit = 10): Promise<StoredItem[]> {
   }));
 }
 
+/** Non-deleted items missing a vector embedding (used by cron backfill). */
+export async function getItemsMissingEmbeddings(limit = 20): Promise<SavedItem[]> {
+  const result = await getDb().execute({
+    sql: `SELECT ${ITEM_COLUMNS}
+          FROM items
+          WHERE embedding IS NULL AND deleted_at IS NULL
+          ORDER BY saved_at DESC
+          LIMIT ?`,
+    args: [limit],
+  });
+  return result.rows.map(row => rowToItem(row as Record<string, unknown>));
+}
+
+/** Stores a backfilled embedding vector for an existing item. */
+export async function updateItemEmbedding(id: string, embedding: Float32Array): Promise<void> {
+  await getDb().execute({
+    sql: `UPDATE items SET embedding = ?, updated_at = ? WHERE id = ?`,
+    args: [embeddingToBlob(Array.from(embedding)), new Date().toISOString(), id],
+  });
+}
+
 function parseJson<T>(value: unknown, fallback: T): T {
   if (value == null || value === '') return fallback;
   try {
@@ -586,11 +607,11 @@ export interface SearchFilters {
 }
 
 const ENTITY_TAG_FALLBACKS: Record<Exclude<EntityType, 'repo'>, string[]> = {
-  recipe: ['recipe', 'cooking'],
-  workout: ['workout', 'fitness'],
-  place: ['place', 'restaurant', 'hotel'],
-  product: ['product', 'shopping'],
-  event: ['event'],
+  recipe: ['recipe', 'recipes', 'cooking'],
+  workout: ['workout', 'workouts', 'fitness', 'gym', 'exercise', 'exercises', 'yoga', 'abs', 'home-workout', 'cardio', 'training', 'calisthenics'],
+  place: ['place', 'places', 'restaurant', 'restaurants', 'hotel', 'hotels', 'cafe', 'travel'],
+  product: ['product', 'products', 'shopping', 'gear'],
+  event: ['event', 'events', 'conference', 'meetup'],
 };
 
 /** Shared SQL predicate for a smart collection (deterministic for GitHub repos + tag fallback for others). */
@@ -602,7 +623,7 @@ function entityCondition(type: EntityType): string {
   return `(json_type(entities, '$.${type}') = 'object' OR (json_valid(items.tags) AND EXISTS (SELECT 1 FROM json_each(items.tags) WHERE json_each.value IN (${tags}))))`;
 }
 
-function buildFilterConditions(filters: SearchFilters): { conditions: string[]; args: (string | number)[] } {
+export function buildFilterConditions(filters: SearchFilters): { conditions: string[]; args: (string | number)[] } {
   const conditions: string[] = [];
   const args: (string | number)[] = [];
 
@@ -715,7 +736,7 @@ export async function searchItems(
  * bge-base embeddings put clearly unrelated text above ~0.5 distance and
  * related text well below that. Override with SEMANTIC_MAX_DISTANCE.
  */
-const SEMANTIC_MAX_DISTANCE = Number(process.env.SEMANTIC_MAX_DISTANCE) || 0.5;
+export const SEMANTIC_MAX_DISTANCE = Number(process.env.SEMANTIC_MAX_DISTANCE) || 0.5;
 
 /**
  * Meaning-based search: ranks saved items by cosine distance between the

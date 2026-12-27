@@ -41,7 +41,10 @@ export function useLocalSearch(query: string, limit = 20) {
    Infinite Scroll Search
    ============================================ */
 
-export function useInfiniteSearch(params: SearchParams = {}) {
+export function useInfiniteSearch(
+  params: SearchParams = {},
+  options?: { enabled?: boolean },
+) {
   const limit = params.limit ?? 50;
   return useInfiniteQuery({
     queryKey: [...ITEMS_QUERY_KEY, 'infinite', params],
@@ -49,6 +52,7 @@ export function useInfiniteSearch(params: SearchParams = {}) {
     queryFn: ({ pageParam }) => searchItems({ ...params, offset: pageParam, limit }),
     getNextPageParam: (lastPage, allPages) => lastPage.hasMore ? allPages.length * limit : undefined,
     staleTime: 1000 * 60 * 5,
+    enabled: options?.enabled ?? true,
   });
 }
 

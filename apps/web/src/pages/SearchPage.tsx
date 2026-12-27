@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Clock, MessageCircle, Search as SearchIcon, X } from 'lucide-react';
-import { useFacets, useLocalSearch, useSearch } from '../hooks/useItems';
+import { Clock, Loader2, MessageCircle, RefreshCw, Search as SearchIcon, X } from 'lucide-react';
+import { useFacets, useInfiniteSearch } from '../hooks/useItems';
 import { SaveRow, SaveRowSkeleton } from '../components/SaveCard';
 import { platformMeta } from '../utils/platform';
 import { cn } from '../utils/cn';
@@ -36,6 +36,13 @@ export function SearchPage() {
   // Keep the box in sync when navigating here with ?q=
   useEffect(() => { setInput(urlQuery); setDebounced(urlQuery); }, [urlQuery]);
 
+  // Autofocus on desktop
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches) {
+      inputRef.current?.focus();
+    }
+  }, []);
+
   useEffect(() => {
     const t = setTimeout(() => setDebounced(input.trim()), 350);
     return () => clearTimeout(t);
@@ -50,20 +57,30 @@ export function SearchPage() {
   }, [debounced]);
 
   const active = Boolean(debounced || tag || platform);
-  const search = useSearch(
-    {
-      q: debounced || undefined,
-      tags: tag ? [tag] : undefined,
-      platform: platform || undefined,
-      semantic: Boolean(debounced),
-      limit: 40,
-    },
-    { enabled: active },
-  );
-  const local = useLocalSearch(search.isError ? debounced : '', 40);
-  const offline = search.isError;
-  const results = offline ? local.data ?? [] : search.data?.items ?? [];
-  const total = offline ? results.length : search.data?.total ?? 0;
+  const search = useInfiniteSearch({
+    q: debounced || undefined,
+    tags: tag ? [tag] : undefined,
+    platform: platform || undefined,
+    semantic: Boolean(debounced),
+    limit: 30,
+  }, { enabled: active });
+  const results = useMemo(() => search.data?.pages.flatMap(p => p.items) ?? [], [search.data]);
+  const total = search.data?.pages[0]?.total ?? 0;
+
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!active || !search.hasNextPage || search.isFetchingNextPage) return;
+    const el = sentinelRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries[0]?.isIntersecting) void search.fetchNextPage();
+      },
+      { rootMargin: '250px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [active, search.hasNextPage, search.isFetchingNextPage, search.fetchNextPage]);
 
   // Remember queries that actually ran
   useEffect(() => {
@@ -173,14 +190,32 @@ export function SearchPage() {
 
       {active && (
         <section className="space-y-1" aria-live="polite">
-          <p className={cn('pb-2 text-sm text-muted-foreground', search.isFetching && 'animate-pulse')}>
-            {search.isLoading ? 'Searching…' : offline ? `${total} found on this device (offline)` : `${total} ${total === 1 ? 'result' : 'results'}`}
-          </p>
+          {search.isError ? (
+            <div className="flex items-center justify-between rounded-2xl border bg-card p-4 text-sm">
+              <span className="text-muted-foreground">Couldn&rsquo;t search right now.</span>
+              <button
+                type="button"
+                onClick={() => void search.refetch()}
+                className="inline-flex items-center gap-1.5 rounded-full bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Retry
+              </button>
+            </div>
+          ) : (
+            <p className={cn('pb-2 text-sm text-muted-foreground', search.isFetching && 'animate-pulse')}>
+              {search.isLoading ? 'Searching…' : `${total} ${total === 1 ? 'result' : 'results'}`}
+            </p>
+          )}
           <div className="lg:grid lg:grid-cols-2 lg:gap-x-8 lg:gap-y-1">
             {search.isLoading && [0, 1, 2, 3].map(i => <SaveRowSkeleton key={i} />)}
             {results.map(item => <SaveRow key={item.id} item={item} />)}
           </div>
-          {!search.isLoading && results.length === 0 && (
+          {search.hasNextPage && (
+            <div ref={sentinelRef} className="flex justify-center py-4">
+              {search.isFetchingNextPage && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
+            </div>
+          )}
+          {!search.isLoading && !search.isError && results.length === 0 && (
             <div className="rounded-[22px] border bg-card p-6 text-center">
               <p className="text-3xl">🔭</p>
               <p className="mt-2 font-semibold">Nothing matches yet</p>

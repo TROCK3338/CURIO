@@ -21,6 +21,7 @@ import {
   searchItems,
   semanticSearch,
 } from './lib/db.js';
+import { hybridSearch } from './lib/search.js';
 import { generateEmbedding } from './lib/ai.js';
 import type { SearchResponse } from './lib/types';
 
@@ -96,8 +97,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ? await semanticSearch(embedding, { ...filters, excludeId: relatedTo }, limit, offset, '')
         : { items: [], total: 0 };
     } else if (semantic && q.trim()) {
-      const queryEmbedding = await generateEmbedding(q);
-      result = await semanticSearch(queryEmbedding, filters, limit, offset, q);
+      result = await hybridSearch(q, filters, limit, offset, query => generateEmbedding(query, true));
     } else {
       result = await searchItems(q, filters, limit, offset);
     }

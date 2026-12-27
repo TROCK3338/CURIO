@@ -139,9 +139,14 @@ function extractJson(text: string, kind: 'object' | 'array'): unknown {
 // Core AI Functions
 // ============================================
 
-export async function generateEmbedding(text: string): Promise<Float32Array> {
+export const BGE_QUERY_PREFIX = 'Represent this sentence for searching relevant passages: ';
+
+export async function generateEmbedding(text: string, isQuery = false): Promise<Float32Array> {
   try {
-    const input = text.slice(0, MAX_EMBEDDING_CHARS);
+    const prefixed = isQuery && !text.startsWith(BGE_QUERY_PREFIX)
+      ? `${BGE_QUERY_PREFIX}${text}`
+      : text;
+    const input = prefixed.slice(0, MAX_EMBEDDING_CHARS);
     const result = await runModel<{ data?: number[][] }>(EMBEDDING_MODEL, { text: [input] });
 
     const vector = result.data?.[0];

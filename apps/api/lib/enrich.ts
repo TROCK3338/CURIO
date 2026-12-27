@@ -36,25 +36,34 @@ export function cleanEntities(entities: ExtractedEntities | undefined): Extracte
   return cleaned;
 }
 
-/** Text used to embed an item for semantic search. */
+/** Text used to embed an item for semantic search (always non-empty if item has any metadata or URL). */
 export function buildEmbeddingText(item: {
   title: string | null;
   userNote: string | null;
   summary: string | null;
   tags: string[];
   entities: ExtractedEntities;
+  authorUsername?: string | null;
+  authorDisplayName?: string | null;
+  url?: string | null;
 }, extraContext = ''): string {
-  return [
+  const parts = [
     item.title,
     item.userNote,
     extraContext,
     item.summary,
+    item.authorDisplayName,
+    item.authorUsername,
     item.tags.join(' '),
     Object.values(item.entities)
       .flatMap(e => Object.values(e as Record<string, unknown>))
       .filter(v => typeof v === 'string')
       .join(' '),
-  ].filter(Boolean).join('\n');
+  ].filter(Boolean);
+  if (parts.length === 0 && item.url) {
+    parts.push(item.url);
+  }
+  return parts.join('\n');
 }
 
 const LOGIN_WALL_PATTERNS = [

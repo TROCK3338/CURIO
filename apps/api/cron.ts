@@ -6,9 +6,18 @@
  */
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getDb, getItemsToRetry, initializeSchema, purgeDeletedItems, upsertItem } from './lib/db.js';
+import {
+  getDb,
+  getItemsMissingEmbeddings,
+  getItemsToRetry,
+  initializeSchema,
+  purgeDeletedItems,
+  updateItemEmbedding,
+  upsertItem,
+} from './lib/db.js';
 import { regenerateClustersForUser } from './lib/clustering.js';
-import { enrichItem } from './lib/enrich.js';
+import { buildEmbeddingText, enrichItem } from './lib/enrich.js';
+import { generateEmbedding } from './lib/ai.js';
 
 const CRON_SECRET = process.env.CRON_SECRET;
 
@@ -35,10 +44,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       case 'purge':
         return res.status(200).json({ success: true, job, purged: await purgeDeletedItems() });
       case 'retry':
-      case 'cleanup': // old schedule name, kept so a stale cron config still does something useful
-        return res.status(200).json({ success: true, job: 'retry', ...(await runEnrichmentRetry()) });
+      case 'cleanup': { // old schedule name, kept so a stale cron config still does something useful
+        const started = Date.now();
+        const retryResult = await runEnrichmentRetry(started);
+        const backfillResult = await runEmbeddingBackfill(started);
+        return res.status(200).json({ success: true, job: 'retry', ...retryResult, backfill: backfillResult });
+      }
+      case 'backfill':
+        return res.status(200).json({ success: true, job: 'backfill', ...(await runEmbeddingBackfill(Date.now())) });
       default:
-        return res.status(400).json({ error: 'Unknown job', available: ['clusters', 'purge', 'retry'] });
+        return res.status(400).json({ error: 'Unknown job', available: ['clusters', 'purge', 'retry', 'backfill'] });
     }
   } catch (error) {
     console.error('[Cron] Error:', error);
@@ -72,8 +87,7 @@ async function runClusterGeneration() {
   return { users: users.rows.length, generated, skipped };
 }
 
-async function runEnrichmentRetry() {
-  const started = Date.now();
+async function runEnrichmentRetry(started = Date.now()) {
   const items = await getItemsToRetry(15);
 
   let enriched = 0;
@@ -105,4 +119,36 @@ async function runEnrichmentRetry() {
 
   console.log(`[Cron] Retry: ${enriched} enriched, ${stillPending} still pending, ${failed} gave up`);
   return { checked: items.length, enriched, stillPending, failed };
+}
+
+/** Backfills vector embeddings for items where embedding IS NULL using available metadata. */
+export async function runEmbeddingBackfill(started = Date.now(), limit = 20) {
+  const missing = await getItemsMissingEmbeddings(limit);
+  let backfilled = 0;
+  let failed = 0;
+
+  for (const item of missing) {
+    if (Date.now() - started > TIME_BUDGET_MS) break;
+    const text = buildEmbeddingText({
+      title: item.title,
+      userNote: item.userNote,
+      summary: item.summary,
+      tags: item.tags,
+      entities: item.entities,
+      authorUsername: item.authorUsername,
+      authorDisplayName: item.authorDisplayName,
+      url: item.url,
+    });
+    if (!text.trim()) continue;
+    try {
+      const vec = await generateEmbedding(text);
+      await updateItemEmbedding(item.id, vec);
+      backfilled++;
+    } catch (error) {
+      console.warn(`[Cron] Embedding backfill failed for item ${item.id}:`, error);
+      failed++;
+    }
+  }
+
+  return { checked: missing.length, backfilled, failed };
 }
