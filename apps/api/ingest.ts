@@ -10,7 +10,9 @@ import { getDb, initializeSchema, rowToItem, upsertItem } from './lib/db.js';
 import { enrichItem } from './lib/enrich.js';
 import { classifyIntoBoards, type RagClassification } from './lib/ragClassify.js';
 import { detectPlatform, extractShortcode, buildCanonicalUrl } from './lib/extractor.js';
-import type { IngestResponse } from './lib/types';
+import { normalizeUrlForDedup } from './lib/dedup.js';
+import { checkQuota, getMonthlyUsage, getUserPlan, incrementMonthlyUsage } from './lib/billing.js';
+import type { IngestResponse, SavedItem } from './lib/types';
 
 // ============================================
 // Request Validation
@@ -86,16 +88,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const platform = detectPlatform(url);
     const shortcode = extractShortcode(url, platform);
     const canonicalUrl = shortcode ? buildCanonicalUrl(platform, shortcode) : url;
+    const normalizedUrl = normalizeUrlForDedup(canonicalUrl);
 
     // Check if already saved for this user or legacy
     const db = getDb();
-    const existing = await db.execute({
+    let existing = await db.execute({
       sql: `SELECT id, user_id, saved_at, enrichment_status, done_at, deleted_at, (embedding IS NOT NULL) AS has_embedding
             FROM items 
             WHERE (url = ? OR url = ?) AND (user_id = ? OR user_id = 'legacy')
             ORDER BY CASE WHEN user_id = ? THEN 0 ELSE 1 END LIMIT 1`,
       args: [canonicalUrl, url, userId, userId],
     });
+
+    // Normalized URL fallback for generic URLs with trailing slashes / www / tracking params
+    if (existing.rows.length === 0) {
+      const candidates = await db.execute({
+        sql: `SELECT id, user_id, url, saved_at, enrichment_status, done_at, deleted_at, (embedding IS NOT NULL) AS has_embedding
+              FROM items
+              WHERE user_id = ? AND deleted_at IS NULL
+              ORDER BY saved_at DESC LIMIT 500`,
+        args: [userId],
+      });
+      const matched = candidates.rows.find(r => normalizeUrlForDedup(String(r.url)) === normalizedUrl);
+      if (matched) {
+        existing = { ...existing, rows: [matched] };
+      }
+    }
 
     let existingId: string | null = null;
     let existingSavedAt: string | null = null;
@@ -131,6 +149,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const { embedding: _embedding, ...savedItem } = rowToItem(existingItem.rows[0] as Record<string, unknown>);
         return res.status(200).json({
           success: true,
+          duplicate: true,
           item: savedItem,
           message: 'Already saved',
           notification: notificationText(wasHidden ? 'Back in your library' : 'Already in CURIO', savedItem.title, savedItem.platform),
@@ -139,21 +158,76 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // Saved earlier but never fully processed: fall through and finish the job
     }
 
-    // Scrape, run AI and embed (shared with reprocess + the retry cron)
-    const item = await enrichItem({
-      id: existingId ?? crypto.randomUUID(),
-      userId,
-      url: canonicalUrl,
-      platform,
-      sharedTitle: title ?? null,
-      // Share sheets often send the (un-canonicalized) link itself as the text
-      sharedText: text && text.trim() !== url && text.trim() !== parseResult.data.url ? text : '',
-      userNote: userNote ?? null,
-      savedAt: existingSavedAt ?? new Date().toISOString(),
-    });
+    // Monthly Free vs. Pro usage metering
+    const [plan, usage] = await Promise.all([
+      getUserPlan(userId),
+      getMonthlyUsage(userId),
+    ]);
+
+    if (!existingId) {
+      const saveQuota = checkQuota(plan, usage.savesCount, 'saves');
+      if (!saveQuota.allowed) {
+        return res.status(429).json({
+          success: false,
+          code: 'QUOTA_EXCEEDED',
+          metric: 'saves',
+          error: `Monthly free save limit reached (${saveQuota.limit}/${saveQuota.limit}). Upgrade to Curio Pro for unlimited saves.`,
+        } as IngestResponse);
+      }
+    }
+
+    const enrichQuota = checkQuota(plan, usage.enrichmentsCount, 'enrichments');
+    let quotaNotice: string | undefined;
+    let item: SavedItem & { enrichmentAttempts?: number };
+
+    if (!enrichQuota.allowed) {
+      const now = new Date().toISOString();
+      item = {
+        id: existingId ?? crypto.randomUUID(),
+        userId,
+        url: canonicalUrl,
+        platform,
+        title: title ?? null,
+        userNote: userNote ?? null,
+        summary: null,
+        tags: [],
+        entities: {},
+        embedding: null,
+        mediaUrl: null,
+        thumbnailUrl: null,
+        authorUsername: null,
+        authorDisplayName: null,
+        publishedAt: null,
+        savedAt: existingSavedAt ?? now,
+        updatedAt: now,
+        enrichmentStatus: 'pending',
+        enrichmentError: null,
+      };
+      quotaNotice = `Monthly free AI enrichment limit reached (${enrichQuota.limit}/${enrichQuota.limit}). Saved without AI summary.`;
+    } else {
+      // Scrape, run AI and embed (shared with reprocess + the retry cron)
+      item = await enrichItem({
+        id: existingId ?? crypto.randomUUID(),
+        userId,
+        url: canonicalUrl,
+        platform,
+        sharedTitle: title ?? null,
+        // Share sheets often send the (un-canonicalized) link itself as the text
+        sharedText: text && text.trim() !== url && text.trim() !== parseResult.data.url ? text : '',
+        userNote: userNote ?? null,
+        savedAt: existingSavedAt ?? new Date().toISOString(),
+      });
+    }
 
     // Store in database
     await upsertItem(item);
+
+    if (!existingId) {
+      await incrementMonthlyUsage(userId, 'saves');
+    }
+    if (enrichQuota.allowed && item.enrichmentStatus === 'enriched') {
+      await incrementMonthlyUsage(userId, 'enrichments');
+    }
 
     // RAG nearest-neighbor board classification (best-effort; never fails a save)
     let classification: RagClassification = {};
@@ -176,6 +250,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       success: true,
       item: responseItem,
       notification: `${baseNotif}${boardSuffix}`,
+      ...(quotaNotice ? { quotaNotice } : {}),
       ...(classification.autoBoard ? {
         autoBoard: {
           id: classification.autoBoard.id,

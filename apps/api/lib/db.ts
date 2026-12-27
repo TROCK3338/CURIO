@@ -145,6 +145,24 @@ const SCHEMA_STATEMENTS: string[] = [
     last_used_at TEXT,
     revoked_at TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS user_subscriptions (
+    user_id TEXT PRIMARY KEY,
+    plan TEXT NOT NULL DEFAULT 'free',
+    provider TEXT,
+    provider_customer_id TEXT,
+    provider_subscription_id TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    current_period_end TEXT,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS usage_monthly (
+    user_id TEXT NOT NULL,
+    year_month TEXT NOT NULL,
+    saves_count INTEGER NOT NULL DEFAULT 0,
+    enrichments_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, year_month)
+  )`,
 ];
 
 async function ensureUserIdColumn(table: 'items' | 'clusters' | 'settings'): Promise<void> {

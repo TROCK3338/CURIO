@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useClerk, useUser } from '@clerk/react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronRight,
+  CreditCard,
   Download,
+  FileText,
   HardDrive,
   Zap,
   Loader2,
@@ -15,6 +17,7 @@ import {
   RefreshCw,
   Share2,
   Smartphone,
+  Sparkles,
   Sun,
   Trash2,
   Upload,
@@ -22,7 +25,15 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useSettings } from '../hooks/useSettings';
-import { downloadExport, TRASH_RETENTION_DAYS } from '../services/api';
+import {
+  downloadExport,
+  getBillingStatus,
+  previewDuplicateCleanup,
+  runDuplicateCleanup,
+  startBillingCheckout,
+  TRASH_RETENTION_DAYS,
+  type DuplicateScanResponse,
+} from '../services/api';
 import { getAppIcon, setAppIcon, type AppIcon } from '../utils/appIcon';
 import { clearAllItems } from '../services/indexeddb';
 import { triggerManualSync } from '../services/sync';
@@ -81,25 +92,85 @@ export function SettingsPage() {
   const queryClient = useQueryClient();
   const successToast = useSuccessToast();
   const errorToast = useErrorToast();
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<'json' | 'markdown' | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [quickSaveOpen, setQuickSaveOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [scanningDuplicates, setScanningDuplicates] = useState(false);
+  const [cleaningDuplicates, setCleaningDuplicates] = useState(false);
+  const [duplicateScan, setDuplicateScan] = useState<DuplicateScanResponse | null>(null);
+  const [checkingOut, setCheckingOut] = useState<'razorpay' | 'stripe' | null>(null);
+
+  const { data: billing } = useQuery({
+    queryKey: ['billing'],
+    queryFn: getBillingStatus,
+    staleTime: 60_000,
+  });
 
   const installed =
     window.matchMedia?.('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 
-  const exportAll = async () => {
-    setExporting(true);
+  const exportAll = async (format: 'json' | 'markdown') => {
+    setExporting(format);
     try {
-      await downloadExport();
-      successToast('Export downloaded');
+      await downloadExport(format);
+      successToast(`${format === 'markdown' ? 'Markdown' : 'JSON'} export downloaded`);
     } catch (e) {
       errorToast('Export failed', e instanceof Error ? e.message : undefined);
     } finally {
-      setExporting(false);
+      setExporting(null);
+    }
+  };
+
+  const openDuplicateScanner = async () => {
+    setCleanupOpen(true);
+    setScanningDuplicates(true);
+    try {
+      const scan = await previewDuplicateCleanup();
+      setDuplicateScan(scan);
+    } catch (e) {
+      errorToast('Duplicate scan failed', e instanceof Error ? e.message : undefined);
+      setCleanupOpen(false);
+    } finally {
+      setScanningDuplicates(false);
+    }
+  };
+
+  const cleanDuplicates = async () => {
+    setCleaningDuplicates(true);
+    try {
+      const result = await runDuplicateCleanup();
+      await queryClient.invalidateQueries({ queryKey: ['items'] });
+      setCleanupOpen(false);
+      setDuplicateScan(null);
+      successToast(
+        result.removedCount > 0
+          ? `Moved ${result.removedCount} duplicate${result.removedCount === 1 ? '' : 's'} to Bin`
+          : 'No duplicates found',
+      );
+    } catch (e) {
+      errorToast('Cleanup failed', e instanceof Error ? e.message : undefined);
+    } finally {
+      setCleaningDuplicates(false);
+    }
+  };
+
+  const handleCheckout = async (provider: 'razorpay' | 'stripe') => {
+    setCheckingOut(provider);
+    try {
+      const res = await startBillingCheckout(provider);
+      if (res.checkoutUrl) {
+        window.location.href = res.checkoutUrl;
+      } else if (res.orderId) {
+        successToast('Razorpay order created', `Order ${res.orderId}`);
+      }
+    } catch (e) {
+      errorToast('Checkout unavailable', e instanceof Error ? e.message : undefined);
+    } finally {
+      setCheckingOut(null);
     }
   };
 
@@ -144,6 +215,73 @@ export function SettingsPage() {
           </div>
         </div>
         <Row icon={UserRound} label="Manage account" onClick={() => clerk.openUserProfile()} />
+      </Group>
+
+      <Group
+        title="Plan & usage"
+        footer={
+          billing?.plan === 'pro'
+            ? 'Curio Pro active: unlimited AI enrichments, hybrid search, Chat with Saves, and MCP connector.'
+            : 'Free includes 100 saves/mo & 10 AI enrichments/mo. Pro unlocks unlimited AI, hybrid search, Chat & MCP.'
+        }
+      >
+        <div className="space-y-3 px-4 py-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-primary" />
+              <span className="font-semibold">
+                {billing?.plan === 'pro' ? 'Curio Pro' : 'Free Plan'}
+              </span>
+            </div>
+            <span className="rounded-full bg-elevated px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+              {billing?.usage.yearMonth ?? 'This month'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="rounded-xl border bg-background/60 p-3">
+              <span className="text-muted-foreground">Monthly saves</span>
+              <p className="mt-1 text-base font-bold">
+                {billing?.usage.savesCount ?? 0}
+                <span className="text-xs font-normal text-muted-foreground">
+                  {billing?.limits.saves ? ` / ${billing.limits.saves}` : ' / ∞'}
+                </span>
+              </p>
+            </div>
+            <div className="rounded-xl border bg-background/60 p-3">
+              <span className="text-muted-foreground">AI enrichments</span>
+              <p className="mt-1 text-base font-bold">
+                {billing?.usage.enrichmentsCount ?? 0}
+                <span className="text-xs font-normal text-muted-foreground">
+                  {billing?.limits.enrichments ? ` / ${billing.limits.enrichments}` : ' / ∞'}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          {billing?.plan !== 'pro' && (
+            <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => handleCheckout('razorpay')}
+                disabled={checkingOut !== null}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+              >
+                {checkingOut === 'razorpay' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CreditCard className="h-3.5 w-3.5" />}
+                Upgrade via Razorpay (INR 299/mo)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCheckout('stripe')}
+                disabled={checkingOut !== null}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border bg-elevated px-3 text-xs font-semibold hover:bg-accent disabled:opacity-50"
+              >
+                {checkingOut === 'stripe' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CreditCard className="h-3.5 w-3.5" />}
+                Upgrade via Stripe ($7/mo)
+              </button>
+            </div>
+          )}
+        </div>
       </Group>
 
       <Group title="Appearance">
@@ -212,7 +350,9 @@ export function SettingsPage() {
       </Group>
 
       <Group title="Your data">
-        <Row icon={exporting ? Loader2 : Download} label="Export all saves" hint="JSON file with every link, note, summary and tag" onClick={exportAll} disabled={exporting} />
+        <Row icon={exporting === 'json' ? Loader2 : Download} label="Export as JSON" hint="Full structured backup with every link, note, summary and tag" onClick={() => exportAll('json')} disabled={exporting !== null} />
+        <Row icon={exporting === 'markdown' ? Loader2 : FileText} label="Export as Markdown" hint="Readable .md notes ready for Obsidian, Notion, or Git" onClick={() => exportAll('markdown')} disabled={exporting !== null} />
+        <Row icon={Sparkles} label="Clean duplicates" hint="Find duplicate URLs and move extra copies to Bin" onClick={openDuplicateScanner} />
         <Row icon={Upload} label="Import saves" hint="Instagram, TikTok, X, YouTube, browser bookmarks or CURIO" onClick={() => setImportOpen(true)} />
         <Row icon={Trash2} label="Bin" hint={`Cleared saves, erased after ${TRASH_RETENTION_DAYS} days`} to="/settings/deleted" />
         <Row icon={HardDrive} label="Clear this device’s cache" hint="Doesn’t delete anything from your account" onClick={() => setConfirmClear(true)} />
@@ -241,6 +381,56 @@ export function SettingsPage() {
           <button type="button" onClick={() => setConfirmClear(false)} className="h-12 rounded-2xl border bg-elevated font-semibold">Cancel</button>
           <button type="button" onClick={clearDevice} className="h-12 rounded-2xl bg-foreground font-semibold text-background">Clear</button>
         </div>
+      </Sheet>
+
+      <Sheet open={cleanupOpen} onClose={() => setCleanupOpen(false)} title="Clean duplicate URLs">
+        {scanningDuplicates ? (
+          <div className="flex items-center gap-3 py-6 text-sm text-muted-foreground">
+            <Loader2 className="h-5 w-5 animate-spin" /> Scanning your library for duplicate links...
+          </div>
+        ) : duplicateScan && duplicateScan.duplicateCount > 0 ? (
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Found <strong className="text-foreground">{duplicateScan.duplicateCount}</strong> duplicate save
+              {duplicateScan.duplicateCount === 1 ? '' : 's'} across{' '}
+              <strong className="text-foreground">{duplicateScan.groups.length}</strong> URL
+              {duplicateScan.groups.length === 1 ? '' : 's'}. We keep the richest copy and move extras to Bin.
+            </p>
+            <div className="max-h-56 space-y-2 overflow-y-auto rounded-2xl border bg-background/60 p-3 text-xs">
+              {duplicateScan.groups.slice(0, 10).map(group => (
+                <div key={group.normalizedUrl} className="rounded-xl bg-elevated/70 p-2.5">
+                  <p className="truncate font-medium">{group.keep.title || group.normalizedUrl}</p>
+                  <p className="mt-0.5 text-muted-foreground">
+                    Keeping 1 · Moving {group.duplicates.length} extra{group.duplicates.length === 1 ? '' : 's'} to Bin
+                  </p>
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setCleanupOpen(false)} className="h-12 rounded-2xl border bg-elevated font-semibold">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={cleanDuplicates}
+                disabled={cleaningDuplicates}
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-foreground font-semibold text-background disabled:opacity-50"
+              >
+                {cleaningDuplicates && <Loader2 className="h-4 w-4 animate-spin" />}
+                Clean {duplicateScan.duplicateCount}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4 py-2">
+            <p className="text-sm text-muted-foreground">
+              Your library is clean—no duplicate URLs were found across {duplicateScan?.totalScanned ?? 0} saves.
+            </p>
+            <button type="button" onClick={() => setCleanupOpen(false)} className="h-12 w-full rounded-2xl bg-foreground font-semibold text-background">
+              Done
+            </button>
+          </div>
+        )}
       </Sheet>
     </div>
   );

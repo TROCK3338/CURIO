@@ -213,10 +213,11 @@ export async function refreshItemMedia(id: string): Promise<SavedItem & { refres
   });
 }
 
-/** Downloads every save as JSON (authenticated, unlike a plain link). */
-export async function downloadExport(): Promise<void> {
+/** Downloads every save as JSON or Markdown (authenticated, unlike a plain link). */
+export async function downloadExport(format: 'json' | 'markdown' = 'json'): Promise<void> {
   const token = getAuthToken ? await getAuthToken() : null;
-  const response = await fetch(`${API_BASE}/export`, {
+  const query = format === 'markdown' ? '?format=markdown' : '';
+  const response = await fetch(`${API_BASE}/export${query}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!response.ok) throw new ApiError(response.status, `Export failed (${response.status})`);
@@ -224,11 +225,71 @@ export async function downloadExport(): Promise<void> {
   const href = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = href;
-  a.download = `curio-export-${new Date().toISOString().slice(0, 10)}.json`;
+  const ext = format === 'markdown' ? 'md' : 'json';
+  a.download = `curio-export-${new Date().toISOString().slice(0, 10)}.${ext}`;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+
+/* ============================================
+   Duplicate Cleanup
+   ============================================ */
+
+export interface DuplicateScanGroup {
+  normalizedUrl: string;
+  keep: { id: string; title: string | null; url: string; savedAt: string };
+  duplicates: Array<{ id: string; title: string | null; url: string; savedAt: string }>;
+}
+
+export interface DuplicateScanResponse {
+  totalScanned: number;
+  duplicateCount: number;
+  groups: DuplicateScanGroup[];
+}
+
+export interface DuplicateCleanupResponse {
+  removedCount: number;
+  keptCount: number;
+  groupsCleaned: number;
+}
+
+export async function previewDuplicateCleanup(): Promise<DuplicateScanResponse> {
+  return fetchJson<DuplicateScanResponse>('/cleanup');
+}
+
+export async function runDuplicateCleanup(): Promise<DuplicateCleanupResponse> {
+  return fetchJson<DuplicateCleanupResponse>('/cleanup', { method: 'POST' });
+}
+
+/* ============================================
+   Billing & Usage Metering
+   ============================================ */
+
+export interface BillingSummary {
+  plan: 'free' | 'pro';
+  limits: { saves: number | null; enrichments: number | null };
+  usage: { yearMonth: string; savesCount: number; enrichmentsCount: number };
+  pricing: { inrMonthly: number; usdMonthly: number };
+  features: { hybridSearch: boolean; chatWithSaves: boolean; mcpConnector: boolean };
+  providers: { razorpay: boolean; stripe: boolean };
+}
+
+export async function getBillingStatus(): Promise<BillingSummary> {
+  return fetchJson<BillingSummary>('/billing');
+}
+
+export async function startBillingCheckout(provider: 'razorpay' | 'stripe'): Promise<{
+  configured: boolean;
+  provider: 'razorpay' | 'stripe';
+  checkoutUrl?: string | null;
+  orderId?: string;
+}> {
+  return fetchJson('/billing?action=checkout', {
+    method: 'POST',
+    body: JSON.stringify({ provider }),
+  });
 }
 
 /* ============================================
